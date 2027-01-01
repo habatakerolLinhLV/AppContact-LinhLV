@@ -35,17 +35,20 @@ class OAuthConfig {
   final String googleClientId;
   final String microsoftClientId;
   final String microsoftTenantId;
+  final String workEmailHint;
 
   const OAuthConfig({
     this.googleClientId = '',
     this.microsoftClientId = '',
     this.microsoftTenantId = 'common',
+    this.workEmailHint = '',
   });
 }
 
 /// Cross-platform OAuth 2.0 + PKCE service for Google Workspace & Microsoft 365.
-/// Uses localhost loopback redirect on Desktop/Mobile when Client IDs are set,
-/// and supports one-click Demo Domain Sign-In when no Client ID is configured yet.
+/// Opens the official Microsoft / Google browser login supporting Password + 2FA/MFA
+/// (Microsoft Authenticator, SMS OTP, Passkey) and stores refresh tokens securely
+/// so users only complete 2FA once.
 class OAuthService {
   OAuthService._();
   static final OAuthService instance = OAuthService._();
@@ -55,14 +58,18 @@ class OAuthService {
 
   static const _kGoogleEmail = 'google_email';
   static const _kGoogleToken = 'google_access_token';
+  static const _kGoogleRefresh = 'google_refresh_token';
   static const _kGoogleDemo = 'google_demo_mode';
+
   static const _kMsEmail = 'ms_email';
   static const _kMsToken = 'ms_access_token';
+  static const _kMsRefresh = 'ms_refresh_token';
   static const _kMsDemo = 'ms_demo_mode';
 
   static const _kGoogleClientId = 'oauth_google_client_id';
   static const _kMsClientId = 'oauth_ms_client_id';
   static const _kMsTenantId = 'oauth_ms_tenant_id';
+  static const _kWorkEmailHint = 'oauth_work_email_hint';
 
   static const List<String> googleScopes = [
     'openid',
@@ -80,6 +87,7 @@ class OAuthService {
     'User.Read',
     'User.ReadBasic.All',
     'Contacts.Read',
+    'People.Read',
   ];
 
   Future<OAuthConfig> loadConfig() async {
@@ -88,6 +96,7 @@ class OAuthService {
       googleClientId: prefs.getString(_kGoogleClientId) ?? '',
       microsoftClientId: prefs.getString(_kMsClientId) ?? '',
       microsoftTenantId: prefs.getString(_kMsTenantId) ?? 'common',
+      workEmailHint: prefs.getString(_kWorkEmailHint) ?? '',
     );
   }
 
@@ -101,6 +110,7 @@ class OAuthService {
           ? 'common'
           : config.microsoftTenantId.trim(),
     );
+    await prefs.setString(_kWorkEmailHint, config.workEmailHint.trim());
   }
 
   Future<DomainSession> loadSession() async {
@@ -110,9 +120,7 @@ class OAuthService {
     try {
       googleToken = await _secureStorage.read(key: _kGoogleToken);
       msToken = await _secureStorage.read(key: _kMsToken);
-    } catch (_) {
-      // Fallback safely if platform keyring is unavailable
-    }
+    } catch (_) {}
 
     return DomainSession(
       googleEmail: prefs.getString(_kGoogleEmail),
@@ -124,18 +132,24 @@ class OAuthService {
     );
   }
 
-  /// One-click Google Workspace / Personal Sign-In.
-  /// If a Google OAuth Client ID is configured, launches real Google OAuth 2.0 + PKCE.
-  /// Otherwise activates seamless Demo Domain mode with the chosen demo email.
-  Future<DomainSession> signInGoogle({String? demoEmail}) async {
+  /// Real Google OAuth 2.0 + PKCE Sign-In (supports Password + 2FA).
+  Future<DomainSession> signInGoogle({
+    bool demo = false,
+    String? emailHint,
+  }) async {
     final config = await loadConfig();
     final prefs = await SharedPreferences.getInstance();
 
-    if (config.googleClientId.isEmpty || kIsWeb) {
-      final email = demoEmail ?? 'linh.lv@coquan.gov.vn';
-      await prefs.setString(_kGoogleEmail, email);
+    if (demo) {
+      await prefs.setString(_kGoogleEmail, emailHint ?? 'demo@coquan.gov.vn');
       await prefs.setBool(_kGoogleDemo, true);
       return loadSession();
+    }
+
+    if (config.googleClientId.isEmpty || kIsWeb) {
+      throw Exception(
+        'Chưa nhập Google OAuth Client ID. Vui lòng dán Client ID từ Google Cloud Console để đăng nhập thật.',
+      );
     }
 
     final tokenData = await _performLoopbackPkce(
@@ -143,9 +157,13 @@ class OAuthService {
       tokenEndpoint: 'https://oauth2.googleapis.com/token',
       clientId: config.googleClientId,
       scopes: googleScopes,
+      useLocalhostHost: false,
+      loginHint: emailHint ?? config.workEmailHint,
     );
 
     final accessToken = tokenData['access_token'] as String;
+    final refreshToken = tokenData['refresh_token'] as String?;
+
     final userInfoResp = await _dio.get(
       'https://www.googleapis.com/oauth2/v3/userinfo',
       options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
@@ -155,22 +173,41 @@ class OAuthService {
     await prefs.setString(_kGoogleEmail, email);
     await prefs.setBool(_kGoogleDemo, false);
     await _secureStorage.write(key: _kGoogleToken, value: accessToken);
+    if (refreshToken != null) {
+      await _secureStorage.write(key: _kGoogleRefresh, value: refreshToken);
+    }
     return loadSession();
   }
 
-  /// One-click Microsoft 365 / Entra ID Sign-In.
-  Future<DomainSession> signInMicrosoft({String? demoEmail}) async {
+  /// Real Microsoft 365 / Entra ID OAuth 2.0 + PKCE Sign-In.
+  /// Opens official Microsoft login supporting Corporate Email + Password + 2FA/MFA.
+  Future<DomainSession> signInMicrosoft({
+    bool demo = false,
+    String? emailHint,
+  }) async {
     final config = await loadConfig();
     final prefs = await SharedPreferences.getInstance();
 
-    if (config.microsoftClientId.isEmpty || kIsWeb) {
-      final email = demoEmail ?? 'linh.lv@coquan.onmicrosoft.com';
-      await prefs.setString(_kMsEmail, email);
+    if (demo) {
+      await prefs.setString(
+        _kMsEmail,
+        emailHint ?? 'demo@coquan.onmicrosoft.com',
+      );
       await prefs.setBool(_kMsDemo, true);
       return loadSession();
     }
 
-    final tenant = config.microsoftTenantId;
+    if (config.microsoftClientId.isEmpty || kIsWeb) {
+      throw Exception(
+        'Chưa nhập Microsoft Application (Client) ID. Vui lòng dán Client ID từ Microsoft Entra ID để mở trang đăng nhập Microsoft 365 + 2FA.',
+      );
+    }
+
+    final effectiveHint = (emailHint ?? config.workEmailHint).trim();
+    final tenant = config.microsoftTenantId.trim().isEmpty
+        ? 'common'
+        : config.microsoftTenantId.trim();
+
     final tokenData = await _performLoopbackPkce(
       authorizationEndpoint:
           'https://login.microsoftonline.com/$tenant/oauth2/v2.0/authorize',
@@ -178,21 +215,69 @@ class OAuthService {
           'https://login.microsoftonline.com/$tenant/oauth2/v2.0/token',
       clientId: config.microsoftClientId,
       scopes: microsoftScopes,
+      useLocalhostHost: true,
+      loginHint: effectiveHint,
     );
 
     final accessToken = tokenData['access_token'] as String;
+    final refreshToken = tokenData['refresh_token'] as String?;
+
     final meResp = await _dio.get(
       'https://graph.microsoft.com/v1.0/me',
       options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
     );
     final email = (meResp.data['mail'] as String?) ??
         (meResp.data['userPrincipalName'] as String?) ??
-        'Microsoft 365';
+        (effectiveHint.isNotEmpty ? effectiveHint : 'Microsoft 365');
 
     await prefs.setString(_kMsEmail, email);
     await prefs.setBool(_kMsDemo, false);
     await _secureStorage.write(key: _kMsToken, value: accessToken);
+    if (refreshToken != null) {
+      await _secureStorage.write(key: _kMsRefresh, value: refreshToken);
+    }
     return loadSession();
+  }
+
+  /// Refreshes Microsoft access token silently using stored refresh_token
+  /// so user does NOT need to re-enter password or 2FA.
+  Future<String?> refreshMicrosoftTokenIfNeeded() async {
+    final config = await loadConfig();
+    if (config.microsoftClientId.isEmpty) return null;
+
+    String? refreshToken;
+    try {
+      refreshToken = await _secureStorage.read(key: _kMsRefresh);
+    } catch (_) {}
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+
+    final tenant = config.microsoftTenantId.trim().isEmpty
+        ? 'common'
+        : config.microsoftTenantId.trim();
+
+    try {
+      final resp = await _dio.post(
+        'https://login.microsoftonline.com/$tenant/oauth2/v2.0/token',
+        data: {
+          'client_id': config.microsoftClientId,
+          'grant_type': 'refresh_token',
+          'refresh_token': refreshToken,
+          'scope': microsoftScopes.join(' '),
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      final newAccess = resp.data['access_token'] as String?;
+      final newRefresh = resp.data['refresh_token'] as String?;
+      if (newAccess != null) {
+        await _secureStorage.write(key: _kMsToken, value: newAccess);
+      }
+      if (newRefresh != null) {
+        await _secureStorage.write(key: _kMsRefresh, value: newRefresh);
+      }
+      return newAccess;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<DomainSession> signOutGoogle() async {
@@ -201,6 +286,7 @@ class OAuthService {
     await prefs.remove(_kGoogleDemo);
     try {
       await _secureStorage.delete(key: _kGoogleToken);
+      await _secureStorage.delete(key: _kGoogleRefresh);
     } catch (_) {}
     return loadSession();
   }
@@ -211,35 +297,46 @@ class OAuthService {
     await prefs.remove(_kMsDemo);
     try {
       await _secureStorage.delete(key: _kMsToken);
+      await _secureStorage.delete(key: _kMsRefresh);
     } catch (_) {}
     return loadSession();
   }
 
-  /// Standard RFC 8252 Loopback OAuth 2.0 + PKCE flow for native apps.
+  /// Standard RFC 8252 Loopback OAuth 2.0 + PKCE flow for Mobile & Desktop.
+  /// Uses `http://localhost:<port>` for Microsoft Entra ID and `http://127.0.0.1:<port>/callback` for Google.
   Future<Map<String, dynamic>> _performLoopbackPkce({
     required String authorizationEndpoint,
     required String tokenEndpoint,
     required String clientId,
     required List<String> scopes,
+    required bool useLocalhostHost,
+    String? loginHint,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final redirectUri = 'http://127.0.0.1:${server.port}/callback';
+    final redirectUri = useLocalhostHost
+        ? 'http://localhost:${server.port}'
+        : 'http://127.0.0.1:${server.port}/callback';
 
     final verifier = _generateCodeVerifier();
     final challenge = base64UrlEncode(
       sha256.convert(utf8.encode(verifier)).bytes,
     ).replaceAll('=', '');
 
+    final params = <String, String>{
+      'client_id': clientId,
+      'redirect_uri': redirectUri,
+      'response_type': 'code',
+      'scope': scopes.join(' '),
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+      'prompt': 'select_account',
+    };
+    if (loginHint != null && loginHint.trim().isNotEmpty) {
+      params['login_hint'] = loginHint.trim();
+    }
+
     final authUri = Uri.parse(authorizationEndpoint).replace(
-      queryParameters: {
-        'client_id': clientId,
-        'redirect_uri': redirectUri,
-        'response_type': 'code',
-        'scope': scopes.join(' '),
-        'code_challenge': challenge,
-        'code_challenge_method': 'S256',
-        'prompt': 'select_account',
-      },
+      queryParameters: params,
     );
 
     if (!await launchUrl(authUri, mode: LaunchMode.externalApplication)) {
@@ -248,23 +345,28 @@ class OAuthService {
     }
 
     try {
-      final request = await server.first.timeout(const Duration(minutes: 3));
+      final request = await server.first.timeout(const Duration(minutes: 5));
       final code = request.uri.queryParameters['code'];
       final error = request.uri.queryParameters['error'];
+      final errorDesc = request.uri.queryParameters['error_description'];
 
       request.response
         ..statusCode = 200
         ..headers.contentType = ContentType.html
         ..write(
-          '<html><body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px;">'
-          '<h2>${error == null ? "Đăng nhập AppContact thành công!" : "Đăng nhập bị hủy"}</h2>'
-          '<p>Bạn có thể đóng tab này và quay lại ứng dụng AppContact.</p>'
-          '</body></html>',
+          '<!DOCTYPE html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+          '<body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px 20px;background:#F2F2F7;color:#1C1C1E;">'
+          '<div style="max-width:420px;margin:auto;background:#fff;padding:28px;border-radius:18px;">'
+          '<h2 style="margin-top:0;color:${error == null ? "#34C759" : "#FF3B30"}">'
+          '${error == null ? "Đăng nhập AppContact thành công!" : "Đăng nhập chưa hoàn tất"}</h2>'
+          '<p style="color:#6C6C70;font-size:14px;">'
+          '${error == null ? "Bạn hãy quay lại ứng dụng AppContact — danh bạ cơ quan đang tự động tải về." : (errorDesc ?? error)}'
+          '</p></div></body></html>',
         );
       await request.response.close();
 
       if (error != null || code == null) {
-        throw Exception('Xác thực OAuth thất bại: ${error ?? "không có mã"}');
+        throw Exception(errorDesc ?? error ?? 'Không nhận được mã xác thực');
       }
 
       final tokenResponse = await _dio.post(

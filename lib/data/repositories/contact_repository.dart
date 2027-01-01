@@ -44,9 +44,7 @@ class ContactRepository {
       if (session.microsoftDemoMode || session.microsoftAccessToken == null) {
         futures.add(Future.value(DemoContactsDataSource.microsoft365Demo()));
       } else {
-        futures.add(
-          _microsoftDs.fetchDirectoryUsers(session.microsoftAccessToken!),
-        );
+        futures.add(_fetchMicrosoftWithAutoRefresh(session.microsoftAccessToken!));
       }
     }
 
@@ -62,6 +60,18 @@ class ContactRepository {
 
     await _db.replaceAllContacts(result);
     return result;
+  }
+
+  Future<List<AppContact>> _fetchMicrosoftWithAutoRefresh(String token) async {
+    try {
+      return await _microsoftDs.fetchAllMicrosoftContacts(token);
+    } catch (_) {
+      final refreshed = await OAuthService.instance.refreshMicrosoftTokenIfNeeded();
+      if (refreshed != null && refreshed.isNotEmpty) {
+        return _microsoftDs.fetchAllMicrosoftContacts(refreshed);
+      }
+      rethrow;
+    }
   }
 
   /// Pure function executed inside a background Isolate.

@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
 import '../../core/theme/apple_theme.dart';
@@ -26,7 +27,8 @@ class _AccountSignInSheet extends StatefulWidget {
 }
 
 class _AccountSignInSheetState extends State<_AccountSignInSheet> {
-  bool _showAdvanced = false;
+  bool _showOAuthSetup = false;
+  late final TextEditingController _workEmailCtrl;
   late final TextEditingController _googleClientCtrl;
   late final TextEditingController _msClientCtrl;
   late final TextEditingController _msTenantCtrl;
@@ -35,6 +37,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   void initState() {
     super.initState();
     final cfg = widget.controller.oauthConfig;
+    _workEmailCtrl = TextEditingController(text: cfg.workEmailHint);
     _googleClientCtrl = TextEditingController(text: cfg.googleClientId);
     _msClientCtrl = TextEditingController(text: cfg.microsoftClientId);
     _msTenantCtrl = TextEditingController(text: cfg.microsoftTenantId);
@@ -42,15 +45,79 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
 
   @override
   void dispose() {
+    _workEmailCtrl.dispose();
     _googleClientCtrl.dispose();
     _msClientCtrl.dispose();
     _msTenantCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _handleGoogleSignIn() async {
+  Future<void> _saveCurrentConfig() async {
+    await widget.controller.saveOAuthConfig(
+      OAuthConfig(
+        googleClientId: _googleClientCtrl.text,
+        microsoftClientId: _msClientCtrl.text,
+        microsoftTenantId: _msTenantCtrl.text,
+        workEmailHint: _workEmailCtrl.text,
+      ),
+    );
+  }
+
+  Future<void> _handleMicrosoftRealSignIn() async {
+    await _saveCurrentConfig();
+    if (_msClientCtrl.text.trim().isEmpty) {
+      setState(() => _showOAuthSetup = true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Vui lòng dán Microsoft Application (Client) ID bên dưới để mở trang đăng nhập Microsoft 365 + 2FA.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     try {
-      final msg = await widget.controller.signInGoogle();
+      final msg = await widget.controller.signInMicrosoft(
+        demo: false,
+        emailHint: _workEmailCtrl.text.trim(),
+      );
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Đăng nhập Microsoft 365 thất bại: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleGoogleRealSignIn() async {
+    await _saveCurrentConfig();
+    if (_googleClientCtrl.text.trim().isEmpty) {
+      setState(() => _showOAuthSetup = true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Vui lòng dán Google OAuth Client ID bên dưới để mở trang đăng nhập Google + 2FA.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final msg = await widget.controller.signInGoogle(
+        demo: false,
+        emailHint: _workEmailCtrl.text.trim(),
+      );
       if (mounted) {
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -64,34 +131,16 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     }
   }
 
-  Future<void> _handleMicrosoftSignIn() async {
-    try {
-      final msg = await widget.controller.signInMicrosoft();
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đăng nhập Microsoft thất bại: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _saveAdvanced() async {
-    await widget.controller.saveOAuthConfig(
-      OAuthConfig(
-        googleClientId: _googleClientCtrl.text,
-        microsoftClientId: _msClientCtrl.text,
-        microsoftTenantId: _msTenantCtrl.text,
-      ),
+  Future<void> _enableDemoMode() async {
+    final msg = await widget.controller.signInMicrosoft(
+      demo: true,
+      emailHint: _workEmailCtrl.text.trim().isNotEmpty
+          ? _workEmailCtrl.text.trim()
+          : 'demo@coquan.onmicrosoft.com',
     );
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Đã lưu cấu hình OAuth Client ID')),
-      );
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -134,23 +183,25 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Tài khoản cơ quan & Giao diện',
-                            style: TextStyle(
-                              color: p.text,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Tài khoản cơ quan (Hỗ trợ 2FA)',
+                              style: TextStyle(
+                                color: p.text,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Đăng nhập 1 chạm để tự động tải danh bạ domain',
-                            style: TextStyle(color: p.muted, fontSize: 12),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              'Đăng nhập trình duyệt chính thức có Mật khẩu & 2FA/MFA',
+                              style: TextStyle(color: p.muted, fontSize: 12),
+                            ),
+                          ],
+                        ),
                       ),
                       CupertinoButton(
                         padding: EdgeInsets.zero,
@@ -159,18 +210,9 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // Theme Switcher (System / Light / Dark)
-                  Text(
-                    'Giao diện (Sáng / Tối)',
-                    style: TextStyle(
-                      color: p.muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  // Theme Switcher
                   SizedBox(
                     width: double.infinity,
                     child: CupertinoSlidingSegmentedControl<ThemeMode>(
@@ -194,61 +236,99 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                       },
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
+
+                  // Corporate Email Hint Field
+                  Text(
+                    'Email cơ quan của bạn (tự điền khi đăng nhập 2FA)',
+                    style: TextStyle(
+                      color: p.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  CupertinoTextField(
+                    controller: _workEmailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    placeholder: 'vd: linh.lv4@seabank.com.vn',
+                    style: TextStyle(color: p.text, fontSize: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    onChanged: (val) {
+                      final trimmed = val.trim();
+                      if (trimmed.contains('@') &&
+                          (_msTenantCtrl.text.isEmpty ||
+                              _msTenantCtrl.text == 'common')) {
+                        final domain = trimmed.split('@').last;
+                        if (domain.contains('.')) {
+                          _msTenantCtrl.text = domain;
+                        }
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Microsoft 365 Card (Primary)
+                  _ProviderCard(
+                    title: 'Microsoft 365 / Entra ID',
+                    subtitle: session.isMicrosoftSignedIn
+                        ? '${session.microsoftEmail}${session.microsoftDemoMode ? " (Demo)" : " (Đã xác thực 2FA)"}'
+                        : 'Mở trang đăng nhập Microsoft 365 + 2FA',
+                    accentColor: const Color(0xFF0A84FF),
+                    icon: CupertinoIcons.building_2_fill,
+                    isSignedIn: session.isMicrosoftSignedIn,
+                    onSignIn: _handleMicrosoftRealSignIn,
+                    onSignOut: () => widget.controller.signOutMicrosoft(),
+                  ),
+                  const SizedBox(height: 10),
 
                   // Google Workspace Card
                   _ProviderCard(
                     title: 'Google Workspace & Gmail',
                     subtitle: session.isGoogleSignedIn
-                        ? '${session.googleEmail}${session.googleDemoMode ? " (Demo)" : ""}'
-                        : 'Đăng nhập bằng tài khoản Google cơ quan',
+                        ? '${session.googleEmail}${session.googleDemoMode ? " (Demo)" : " (Đã xác thực 2FA)"}'
+                        : 'Mở trang đăng nhập Google + 2FA',
                     accentColor: const Color(0xFF34C759),
                     icon: CupertinoIcons.globe,
                     isSignedIn: session.isGoogleSignedIn,
-                    onSignIn: _handleGoogleSignIn,
+                    onSignIn: _handleGoogleRealSignIn,
                     onSignOut: () => widget.controller.signOutGoogle(),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Microsoft 365 Card
-                  _ProviderCard(
-                    title: 'Microsoft 365 / Entra ID',
-                    subtitle: session.isMicrosoftSignedIn
-                        ? '${session.microsoftEmail}${session.microsoftDemoMode ? " (Demo)" : ""}'
-                        : 'Đăng nhập bằng tài khoản Microsoft cơ quan',
-                    accentColor: const Color(0xFF0A84FF),
-                    icon: CupertinoIcons.building_2_fill,
-                    isSignedIn: session.isMicrosoftSignedIn,
-                    onSignIn: _handleMicrosoftSignIn,
-                    onSignOut: () => widget.controller.signOutMicrosoft(),
                   ),
                   const SizedBox(height: 14),
 
-                  // Collapsible Advanced OAuth Client ID
+                  // OAuth Client ID Setup Accordion
                   InkWell(
-                    onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+                    onTap: () =>
+                        setState(() => _showOAuthSetup = !_showOAuthSetup),
                     borderRadius: BorderRadius.circular(10),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
                         children: [
                           Icon(
-                            _showAdvanced
+                            _showOAuthSetup
                                 ? CupertinoIcons.chevron_down
                                 : CupertinoIcons.chevron_right,
                             size: 15,
-                            color: p.muted,
+                            color: p.blue,
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'Cấu hình OAuth Client ID thực tế (Tùy chọn)',
-                            style: TextStyle(color: p.muted, fontSize: 12),
+                            'Cấu hình Application (Client) ID để đăng nhập thật',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  if (_showAdvanced) ...[
+                  if (_showOAuthSetup) ...[
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -261,15 +341,8 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Để trống nếu muốn dùng Chế độ Demo. Nhập Client ID từ Google Cloud / Azure Entra ID để kết nối danh bạ thật của cơ quan.',
+                            'Redirect URI cho Microsoft Entra ID (Public client / mobile & desktop): http://localhost',
                             style: TextStyle(color: p.muted, fontSize: 12),
-                          ),
-                          const SizedBox(height: 10),
-                          CupertinoTextField(
-                            controller: _googleClientCtrl,
-                            placeholder: 'Google OAuth Client ID',
-                            style: TextStyle(color: p.text, fontSize: 13),
-                            padding: const EdgeInsets.all(10),
                           ),
                           const SizedBox(height: 8),
                           CupertinoTextField(
@@ -281,26 +354,87 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           const SizedBox(height: 8),
                           CupertinoTextField(
                             controller: _msTenantCtrl,
-                            placeholder: 'Microsoft Tenant ID (mặc định: common)',
+                            placeholder:
+                                'Microsoft Tenant ID (vd: seabank.com.vn hoặc common)',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoTextField(
+                            controller: _googleClientCtrl,
+                            placeholder:
+                                'Google OAuth Client ID (nếu dùng Google)',
                             style: TextStyle(color: p.text, fontSize: 13),
                             padding: const EdgeInsets.all(10),
                           ),
                           const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: CupertinoButton.filled(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              onPressed: _saveAdvanced,
-                              child: const Text(
-                                'Lưu Client ID',
-                                style: TextStyle(fontSize: 13),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  color: p.elevated,
+                                  onPressed: () => launchUrl(
+                                    Uri.parse('https://entra.microsoft.com/'),
+                                    mode: LaunchMode.externalApplication,
+                                  ),
+                                  child: Text(
+                                    'Mở Entra ID',
+                                    style: TextStyle(
+                                      color: p.text,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: CupertinoButton.filled(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  onPressed: () async {
+                                    await _saveCurrentConfig();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Đã lưu cấu hình OAuth Client ID',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  child: const Text(
+                                    'Lưu cấu hình',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
                   ],
+
+                  const SizedBox(height: 10),
+                  Center(
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      onPressed: _enableDemoMode,
+                      child: Text(
+                        'Chưa có Client ID? Dùng thử dữ liệu mẫu (Demo)',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -189,11 +189,11 @@ class ContactController extends ChangeNotifier {
     }
   }
 
-  Future<String> signInGoogle({String? demoEmail}) async {
+  Future<String> signInGoogle({bool demo = false, String? emailHint}) async {
     isLoading = true;
     notifyListeners();
     try {
-      session = await _auth.signInGoogle(demoEmail: demoEmail);
+      session = await _auth.signInGoogle(demo: demo, emailHint: emailHint);
       await syncNow(silent: true);
       final modeLabel = session.googleDemoMode ? ' (Chế độ Demo)' : '';
       return 'Đã đăng nhập ${session.googleEmail}$modeLabel và tự động tải danh bạ!';
@@ -203,11 +203,11 @@ class ContactController extends ChangeNotifier {
     }
   }
 
-  Future<String> signInMicrosoft({String? demoEmail}) async {
+  Future<String> signInMicrosoft({bool demo = false, String? emailHint}) async {
     isLoading = true;
     notifyListeners();
     try {
-      session = await _auth.signInMicrosoft(demoEmail: demoEmail);
+      session = await _auth.signInMicrosoft(demo: demo, emailHint: emailHint);
       await syncNow(silent: true);
       final modeLabel = session.microsoftDemoMode ? ' (Chế độ Demo)' : '';
       return 'Đã đăng nhập ${session.microsoftEmail}$modeLabel và tự động tải danh bạ!';
