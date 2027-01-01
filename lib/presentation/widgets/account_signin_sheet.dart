@@ -132,21 +132,6 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
 
   Future<void> _handleGoogleSignIn() async {
     await _saveCurrentConfig();
-    final cfg = await OAuthService.instance.loadConfig();
-    if (cfg.googleClientId.isEmpty) {
-      setState(() => _showDevSettings = true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Bản này chưa nhúng Google Client ID. Dán mã 1 lần trong "Cài đặt nhà phát triển" bên dưới để kích hoạt đăng nhập 1 chạm.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
     try {
       final msg = await widget.controller.signInGoogle(
         demo: false,

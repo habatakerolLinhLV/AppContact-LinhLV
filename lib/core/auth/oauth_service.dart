@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -219,7 +220,18 @@ class OAuthService {
     );
   }
 
-  /// Real Google Workspace / Gmail OAuth 2.0 + PKCE Sign-In (Password + 2FA + Refresh Token).
+  bool _googleNativeInitialized = false;
+
+  Future<void> _ensureGoogleNativeInitialized() async {
+    if (_googleNativeInitialized) return;
+    await GoogleSignIn.instance.initialize();
+    _googleNativeInitialized = true;
+  }
+
+  /// Real Google Workspace / Gmail Sign-In:
+  /// - On Android: uses Native Google Sign-In (Android system account picker — identical to Google Contacts,
+  ///   no browser, no manual Client ID needed once SHA-1 is registered in Google Cloud Console).
+  /// - On Desktop: uses OAuth 2.0 + PKCE with offline refresh_token.
   Future<DomainSession> signInGoogle({
     bool demo = false,
     String? emailHint,
@@ -230,6 +242,22 @@ class OAuthService {
     if (demo) {
       await prefs.setString(_kGoogleEmail, emailHint ?? 'demo@coquan.gov.vn');
       await prefs.setBool(_kGoogleDemo, true);
+      return loadSession();
+    }
+
+    // Native Android Account Picker flow (identical to Google Contacts!)
+    if (!kIsWeb && Platform.isAndroid && config.googleClientId.isEmpty) {
+      await _ensureGoogleNativeInitialized();
+      final account = await GoogleSignIn.instance.authenticate(
+        scopeHint: googleScopes,
+      );
+      final auth = await account.authorizationClient.authorizeScopes(
+        googleScopes,
+      );
+      final accessToken = auth.accessToken;
+      await prefs.setString(_kGoogleEmail, account.email);
+      await prefs.setBool(_kGoogleDemo, false);
+      await _secureStorage.write(key: _kGoogleToken, value: accessToken);
       return loadSession();
     }
 
@@ -271,9 +299,24 @@ class OAuthService {
     return loadSession();
   }
 
-  /// Refreshes Google access token silently using stored refresh_token
-  /// so user does NOT need to re-enter password or 2FA.
+  /// Refreshes Google access token silently using Native GoogleSignIn on Android
+  /// or stored refresh_token on Desktop.
   Future<String?> refreshGoogleTokenIfNeeded() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        await _ensureGoogleNativeInitialized();
+        final auth = await GoogleSignIn.instance.authorizationClient
+            .authorizationForScopes(googleScopes);
+        if (auth != null && auth.accessToken.isNotEmpty) {
+          await _secureStorage.write(
+            key: _kGoogleToken,
+            value: auth.accessToken,
+          );
+          return auth.accessToken;
+        }
+      } catch (_) {}
+    }
+
     final config = await loadConfig();
     if (config.googleClientId.isEmpty) return null;
 
@@ -487,6 +530,12 @@ class OAuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kGoogleEmail);
     await prefs.remove(_kGoogleDemo);
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        await _ensureGoogleNativeInitialized();
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
     try {
       await _secureStorage.delete(key: _kGoogleToken);
       await _secureStorage.delete(key: _kGoogleRefresh);

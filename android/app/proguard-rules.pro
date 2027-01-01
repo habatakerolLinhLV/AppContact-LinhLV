@@ -8,6 +8,7 @@
 -keep class com.tekartik.sqflite.** { *; }
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
 -keep class co.quis.flutter_contacts.** { *; }
+-keep class io.flutter.plugins.googlesignin.** { *; }
 -dontwarn com.google.android.play.core.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
