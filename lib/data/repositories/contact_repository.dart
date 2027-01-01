@@ -6,6 +6,7 @@ import '../../domain/models/contact_model.dart';
 import '../datasources/custom_domain_ds.dart';
 import '../datasources/demo_contacts_ds.dart';
 import '../datasources/device_contacts_ds.dart';
+import '../datasources/file_import_ds.dart';
 import '../datasources/google_contacts_ds.dart';
 import '../datasources/microsoft_contacts_ds.dart';
 import '../local/app_database.dart';
@@ -17,19 +18,24 @@ class ContactRepository {
     GoogleContactsDataSource? googleDs,
     MicrosoftContactsDataSource? microsoftDs,
     CustomDomainDataSource? customDomainDs,
+    FileImportDataSource? fileImportDs,
   })  : _db = db ?? AppDatabase.instance,
         _deviceDs = deviceDs ?? DeviceContactsDataSource(),
         _googleDs = googleDs ?? GoogleContactsDataSource(),
         _microsoftDs = microsoftDs ?? MicrosoftContactsDataSource(),
-        _customDomainDs = customDomainDs ?? CustomDomainDataSource();
+        _customDomainDs = customDomainDs ?? CustomDomainDataSource(),
+        _fileImportDs = fileImportDs ?? FileImportDataSource();
 
   final AppDatabase _db;
   final DeviceContactsDataSource _deviceDs;
   final GoogleContactsDataSource _googleDs;
   final MicrosoftContactsDataSource _microsoftDs;
   final CustomDomainDataSource _customDomainDs;
+  final FileImportDataSource _fileImportDs;
 
   Future<List<AppContact>> getCachedContacts() => _db.getAllContacts();
+
+  Future<int> importContactsFromFile() => _fileImportDs.pickAndImportFile();
 
   Future<List<AppContact>> syncAll(DomainSession session) async {
     final futures = <Future<List<AppContact>>>[];
@@ -60,7 +66,10 @@ class ContactRepository {
       );
     }
 
-    // 4. Native Device / iCloud Contacts
+    // 4. Imported vCard (.vcf) / CSV contacts
+    futures.add(_fileImportDs.loadImportedContacts());
+
+    // 5. Native Device / iCloud Contacts
     futures.add(_deviceDs.fetchDeviceContacts());
 
     final batches = await Future.wait(futures);

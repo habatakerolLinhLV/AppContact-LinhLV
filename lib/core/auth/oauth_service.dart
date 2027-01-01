@@ -9,6 +9,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config/app_oauth_defaults.dart';
+
 class DomainSession {
   final String? googleEmail;
   final String? googleAccessToken;
@@ -132,11 +134,23 @@ class OAuthService {
       googleSecret = await _secureStorage.read(key: _kGoogleClientSecret) ?? '';
     } catch (_) {}
 
+    final savedGoogleId = prefs.getString(_kGoogleClientId) ?? '';
+    final savedMsId = prefs.getString(_kMsClientId) ?? '';
+    final savedMsTenant = prefs.getString(_kMsTenantId) ?? '';
+
     return OAuthConfig(
-      googleClientId: prefs.getString(_kGoogleClientId) ?? '',
-      googleClientSecret: googleSecret,
-      microsoftClientId: prefs.getString(_kMsClientId) ?? '',
-      microsoftTenantId: prefs.getString(_kMsTenantId) ?? 'common',
+      googleClientId: savedGoogleId.isNotEmpty
+          ? savedGoogleId
+          : AppOAuthDefaults.googleClientId,
+      googleClientSecret: googleSecret.isNotEmpty
+          ? googleSecret
+          : AppOAuthDefaults.googleClientSecret,
+      microsoftClientId: savedMsId.isNotEmpty
+          ? savedMsId
+          : AppOAuthDefaults.microsoftClientId,
+      microsoftTenantId: savedMsTenant.isNotEmpty
+          ? savedMsTenant
+          : AppOAuthDefaults.microsoftTenantId,
       workEmailHint: prefs.getString(_kWorkEmailHint) ?? '',
       customAuthEndpoint: prefs.getString(_kCustomAuth) ?? '',
       customTokenEndpoint: prefs.getString(_kCustomTokenUrl) ?? '',
@@ -540,7 +554,12 @@ class OAuthService {
       queryParameters: params,
     );
 
-    if (!await launchUrl(authUri, mode: LaunchMode.externalApplication)) {
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final launchMode = isMobile
+        ? LaunchMode.inAppBrowserView
+        : LaunchMode.externalApplication;
+
+    if (!await launchUrl(authUri, mode: launchMode)) {
       await server.close(force: true);
       throw Exception('Không thể mở trình duyệt đăng nhập.');
     }
@@ -561,10 +580,16 @@ class OAuthService {
           '<h2 style="margin-top:0;color:${error == null ? "#34C759" : "#FF3B30"}">'
           '${error == null ? "Đăng nhập AppContact thành công!" : "Đăng nhập chưa hoàn tất"}</h2>'
           '<p style="color:#6C6C70;font-size:14px;">'
-          '${error == null ? "Bạn hãy quay lại ứng dụng AppContact — danh bạ đang tự động tải về." : (errorDesc ?? error)}'
+          '${error == null ? "Đang tự động quay lại AppContact và tải danh bạ..." : (errorDesc ?? error)}'
           '</p></div></body></html>',
         );
       await request.response.close();
+
+      if (isMobile) {
+        try {
+          await closeInAppWebView();
+        } catch (_) {}
+      }
 
       if (error != null || code == null) {
         throw Exception(errorDesc ?? error ?? 'Không nhận được mã xác thực');

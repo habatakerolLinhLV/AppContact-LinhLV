@@ -1,10 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app_contact/core/update/update_service.dart';
 import 'package:app_contact/core/utils/ott_launcher.dart';
+import 'package:app_contact/data/datasources/file_import_ds.dart';
 import 'package:app_contact/data/repositories/contact_repository.dart';
 import 'package:app_contact/domain/models/contact_model.dart';
 
 void main() {
+  test('FileImportDataSource parses vCard (.vcf) and Vietnamese CSV accurately', () {
+    const vcf = '''
+BEGIN:VCARD
+VERSION:3.0
+FN:Nguyễn Minh Quân
+TEL;TYPE=CELL:+84 912 345 678
+EMAIL:quan.nm@seabank.com.vn
+ORG:Ban Giám đốc
+TITLE:Phó Giám đốc
+END:VCARD
+''';
+    final fromVcf = FileImportDataSource.parseContactsContent(vcf);
+    expect(fromVcf.length, 1);
+    expect(fromVcf.first.displayName, 'Nguyễn Minh Quân');
+    expect(fromVcf.first.phoneNumber, '+84 912 345 678');
+    expect(fromVcf.first.department, 'Ban Giám đốc');
+
+    const csv = '''
+Họ và tên,Số điện thoại,Email,Phòng ban,Chức vụ
+Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng phòng
+''';
+    final fromCsv = FileImportDataSource.parseContactsContent(csv);
+    expect(fromCsv.length, 1);
+    expect(fromCsv.first.displayName, 'Trần Thu Hà');
+    expect(fromCsv.first.email, 'ha.tt@seabank.com.vn');
+    expect(fromCsv.first.department, 'Công nghệ thông tin');
+  });
+
   test('UpdateService compares semantic versions accurately', () {
     expect(UpdateService.isNewerVersion('4.2.0', 'v4.3.0'), isTrue);
     expect(UpdateService.isNewerVersion('4.2.0', 'v4.2.1'), isTrue);

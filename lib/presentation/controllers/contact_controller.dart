@@ -383,6 +383,14 @@ class ContactController extends ChangeNotifier {
     await syncNow(silent: true);
   }
 
+  Future<int> importFromFile() async {
+    final count = await _repo.importContactsFromFile();
+    if (count > 0) {
+      await syncNow(silent: true);
+    }
+    return count;
+  }
+
   Future<void> saveOAuthConfig(OAuthConfig config) async {
     await _auth.saveConfig(config);
     oauthConfig = config;
