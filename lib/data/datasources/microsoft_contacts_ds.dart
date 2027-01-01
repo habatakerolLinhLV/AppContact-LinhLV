@@ -25,6 +25,7 @@ class MicrosoftContactsDataSource {
     String? nextLink =
         'https://graph.microsoft.com/v1.0/users?\$select=id,displayName,mail,mobilePhone,businessPhones,department,jobTitle,officeLocation&\$top=500';
 
+    var pagesRead = 0;
     try {
       while (nextLink != null) {
         final response = await _dio.get(
@@ -56,11 +57,14 @@ class MicrosoftContactsDataSource {
             ),
           );
         }
+        pagesRead++;
         nextLink = response.data['@odata.nextLink'] as String?;
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
-      // If tenant restricts User.ReadBasic.All (403), degrade gracefully to /me/people and /me/contacts
+      final code = e.response?.statusCode;
+      // A missing optional endpoint is expected only before any page.
+      if (pagesRead == 0 && (code == 400 || code == 403)) return [];
+      rethrow;
     }
 
     return results;
@@ -71,6 +75,7 @@ class MicrosoftContactsDataSource {
     String? nextLink =
         'https://graph.microsoft.com/v1.0/me/people?\$top=250';
 
+    var pagesRead = 0;
     try {
       while (nextLink != null) {
         final response = await _dio.get(
@@ -104,10 +109,14 @@ class MicrosoftContactsDataSource {
             ),
           );
         }
+        pagesRead++;
         nextLink = response.data['@odata.nextLink'] as String?;
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
+      final code = e.response?.statusCode;
+      // A missing optional endpoint is expected only before any page.
+      if (pagesRead == 0 && (code == 400 || code == 403)) return [];
+      rethrow;
     }
 
     return results;
@@ -157,8 +166,8 @@ class MicrosoftContactsDataSource {
         }
         nextLink = response.data['@odata.nextLink'] as String?;
       }
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
+    } on DioException {
+      rethrow;
     }
 
     return results;

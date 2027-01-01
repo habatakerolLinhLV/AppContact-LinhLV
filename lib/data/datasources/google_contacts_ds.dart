@@ -10,7 +10,9 @@ import '../../domain/models/contact_model.dart';
 /// Each endpoint degrades gracefully on 400/403 (e.g. personal @gmail.com has no domain directory)
 /// while rethrowing 401 so OAuthService can auto-refresh the access token.
 class GoogleContactsDataSource {
-  final Dio _dio = Dio();
+  GoogleContactsDataSource({Dio? dio}) : _dio = dio ?? Dio();
+
+  final Dio _dio;
 
   Future<List<AppContact>> fetchAllGoogleContacts(String accessToken) async {
     final batches = await Future.wait([
@@ -48,8 +50,8 @@ class GoogleContactsDataSource {
         }
         pageToken = response.data['nextPageToken'] as String?;
       } while (pageToken != null);
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
+    } on DioException {
+      rethrow;
     }
 
     return results;
@@ -84,8 +86,10 @@ class GoogleContactsDataSource {
         pageToken = response.data['nextPageToken'] as String?;
       } while (pageToken != null);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
-      // Personal @gmail.com accounts return 400/403 for directory endpoint; ignore gracefully.
+      final code = e.response?.statusCode;
+      // A missing optional endpoint is expected only before any page.
+      if (pageToken == null && results.isEmpty && (code == 400 || code == 403)) return [];
+      rethrow;
     }
 
     return results;
@@ -119,7 +123,10 @@ class GoogleContactsDataSource {
         pageToken = response.data['nextPageToken'] as String?;
       } while (pageToken != null);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
+      final code = e.response?.statusCode;
+      // A missing optional endpoint is expected only before any page.
+      if (pageToken == null && results.isEmpty && (code == 400 || code == 403)) return [];
+      rethrow;
     }
 
     return results;
