@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
+import '../../data/datasources/android_accounts_ds.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../../domain/models/contact_model.dart';
 
@@ -84,7 +85,24 @@ class ContactController extends ChangeNotifier {
   FlatContactView? _cachedDomainView;
 
   bool isLoading = false;
+  bool _resyncQueued = false;
+  bool _syncing = false;
   String? statusMessage;
+
+  /// System accounts on the phone (Google / Exchange / Office 365 / Outlook).
+  List<DeviceAccount> deviceAccounts = const [];
+  AppLifecycleListener? _resumeListener;
+  final AndroidAccountsBridge _bridge = AndroidAccountsBridge.instance;
+
+  List<DeviceAccount> get deviceGoogleAccounts =>
+      deviceAccounts.where((a) => a.kind == AccountKind.google).toList();
+  List<DeviceAccount> get deviceMicrosoftAccounts =>
+      deviceAccounts.where((a) => a.kind == AccountKind.microsoft).toList();
+
+  bool get isGoogleConnected =>
+      session.isGoogleSignedIn || deviceGoogleAccounts.isNotEmpty;
+  bool get isMicrosoftConnected =>
+      session.isMicrosoftSignedIn || deviceMicrosoftAccounts.isNotEmpty;
   DateTime? lastSyncedAt;
 
   String sourceFilter = 'all';
@@ -113,6 +131,9 @@ class ContactController extends ChangeNotifier {
 
     _setContacts(await _repo.getCachedContacts());
     notifyListeners();
+
+    // Auto-reload whenever Android finishes syncing an account's contacts.
+    _bridge.setOnContactsChanged(() => syncNow(silent: true));
 
     await syncNow(silent: true);
   }
@@ -308,6 +329,11 @@ class ContactController extends ChangeNotifier {
   }
 
   Future<void> syncNow({bool silent = false}) async {
+    if (_syncing) {
+      _resyncQueued = true;
+      return;
+    }
+    _syncing = true;
     isLoading = true;
     if (!silent) statusMessage = null;
     notifyListeners();
@@ -322,9 +348,142 @@ class ContactController extends ChangeNotifier {
     } catch (e) {
       statusMessage = 'Lỗi đồng bộ: $e';
     } finally {
+      await refreshDeviceAccounts(notify: false);
+      _syncing = false;
       isLoading = false;
       notifyListeners();
     }
+    if (_resyncQueued) {
+      _resyncQueued = false;
+      await syncNow(silent: true);
+    }
+  }
+
+  Future<void> refreshDeviceAccounts({bool notify = true}) async {
+    if (!AndroidAccountsBridge.isSupported) return;
+    deviceAccounts = await _bridge.getAccounts();
+    if (notify) notifyListeners();
+  }
+
+  /// When the user comes back from the system "Add account" screen or Outlook,
+  /// trigger an account sync and reload automatically.
+  void _resyncOnResume() {
+    _resumeListener?.dispose();
+    _resumeListener = AppLifecycleListener(
+      onResume: () async {
+        _resumeListener?.dispose();
+        _resumeListener = null;
+        await syncNow(silent: true);
+        await _bridge.requestSync(
+          deviceAccounts.where((a) => a.kind != AccountKind.other).toList(),
+        );
+      },
+    );
+  }
+
+  String _describeAccounts(List<DeviceAccount> accs) {
+    final total = accs.fold<int>(0, (sum, a) => sum + a.contactCount);
+    return '${accs.map((a) => a.name).join(', ')} · $total liên hệ';
+  }
+
+  /// 1-tap "Kết nối Google" — like Google Contacts.
+  /// Android: uses Google accounts already signed in on the phone (password +
+  /// 2FA handled by Google's own system screen). Cloud API sign-in is used
+  /// automatically when a Client ID is embedded.
+  Future<String> connectGoogle({String? emailHint}) async {
+    if (!AndroidAccountsBridge.isSupported) {
+      return signInGoogle(emailHint: emailHint);
+    }
+    try {
+      return await signInGoogle(emailHint: emailHint);
+    } on CloudAuthNotConfigured {
+      // Expected when no Client ID is embedded → device-account path.
+    } catch (_) {
+      // Cloud sign-in rejected → still connect via device accounts.
+    }
+
+    await syncNow(silent: true);
+    final accs = deviceGoogleAccounts;
+    if (accs.isNotEmpty) {
+      await _bridge.requestSync(accs);
+      return 'Đã kết nối Google: ${_describeAccounts(accs)}. Danh bạ tự cập nhật khi đồng bộ xong.';
+    }
+
+    await _bridge.openAddAccount(const [AndroidAccountsBridge.googleAccountType]);
+    _resyncOnResume();
+    return 'Đăng nhập Google (mật khẩu + 2FA) trên màn hình hệ thống. Quay lại AppContact, danh bạ sẽ tự tải.';
+  }
+
+  /// 1-tap "Kết nối Microsoft 365 / Outlook".
+  /// Android: uses Exchange / Office 365 / Outlook accounts synced on the phone
+  /// (works with corporate Conditional Access / Intune). Cloud Graph sign-in is
+  /// used automatically when a Microsoft Client ID is embedded.
+  Future<String> connectMicrosoft({String? emailHint}) async {
+    if (!AndroidAccountsBridge.isSupported) {
+      return signInMicrosoft(emailHint: emailHint);
+    }
+    try {
+      return await signInMicrosoft(emailHint: emailHint);
+    } on CloudAuthNotConfigured {
+      // Expected when no Client ID is embedded → device-account path.
+    } catch (_) {
+      // Cloud sign-in rejected (e.g. Conditional Access 53003) → device path.
+    }
+
+    await syncNow(silent: true);
+    final accs = deviceMicrosoftAccounts;
+    if (accs.isNotEmpty) {
+      await _bridge.requestSync(accs);
+      return 'Đã kết nối Microsoft 365: ${_describeAccounts(accs)}. Danh bạ tự cập nhật khi đồng bộ xong.';
+    }
+
+    if (await _bridge.isPackageInstalled(AndroidAccountsBridge.outlookPackage)) {
+      await _bridge.launchPackage(AndroidAccountsBridge.outlookPackage);
+      _resyncOnResume();
+      return 'Đã mở Outlook: đăng nhập email cơ quan (mật khẩu + 2FA), rồi vào Cài đặt → chọn tài khoản → bật "Đồng bộ danh bạ". Quay lại AppContact, danh bạ sẽ tự tải.';
+    }
+
+    final exchangeTypes = (await _bridge.getAuthenticatorTypes())
+        .where((t) => AndroidAccountsBridge.kindOf(t) == AccountKind.microsoft)
+        .toList();
+    if (exchangeTypes.isNotEmpty) {
+      await _bridge.openAddAccount(exchangeTypes);
+      _resyncOnResume();
+      return 'Chọn "Exchange / Office 365", nhập email cơ quan + mật khẩu + 2FA. Quay lại AppContact, danh bạ sẽ tự tải.';
+    }
+
+    await launchUrl(
+      Uri.parse('market://details?id=${AndroidAccountsBridge.outlookPackage}'),
+      mode: LaunchMode.externalApplication,
+    );
+    _resyncOnResume();
+    return 'Cài Microsoft Outlook, đăng nhập email cơ quan và bật "Đồng bộ danh bạ". AppContact sẽ tự tải danh bạ khi bạn quay lại.';
+  }
+
+  /// Re-sync all connected device accounts now.
+  Future<String> resyncDeviceAccounts() async {
+    final accs =
+        deviceAccounts.where((a) => a.kind != AccountKind.other).toList();
+    await _bridge.requestSync(accs);
+    await syncNow(silent: true);
+    return 'Đang đồng bộ ${accs.length} tài khoản · ${_allContacts.length} liên hệ';
+  }
+
+  Future<void> openAddAnyAccount() async {
+    await _bridge.openAddAccount();
+    _resyncOnResume();
+  }
+
+  Future<void> openAccountSyncSettings() async {
+    await _bridge.openSyncSettings();
+    _resyncOnResume();
+  }
+
+  @override
+  void dispose() {
+    _resumeListener?.dispose();
+    _bridge.setOnContactsChanged(null);
+    super.dispose();
   }
 
   Future<String> signInGoogle({bool demo = false, String? emailHint}) async {

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/oauth_service.dart';
 import '../../core/theme/apple_theme.dart';
 import '../../core/update/update_service.dart';
+import '../../data/datasources/android_accounts_ds.dart';
 import '../controllers/contact_controller.dart';
 import 'update_dialog.dart';
 
@@ -95,59 +96,63 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     );
   }
 
-  Future<void> _handleMicrosoftSignIn() async {
-    await _saveCurrentConfig();
-    final cfg = await OAuthService.instance.loadConfig();
-    if (cfg.microsoftClientId.isEmpty) {
-      setState(() => _showDevSettings = true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Bản này chưa nhúng Microsoft Client ID. Dán mã 1 lần trong "Cài đặt nhà phát triển" bên dưới để kích hoạt đăng nhập 1 chạm.',
-            ),
-          ),
-        );
-      }
-      return;
-    }
+  bool _connecting = false;
 
+  Future<void> _runConnect(Future<String> Function() action) async {
+    if (_connecting) return;
+    setState(() => _connecting = true);
     try {
-      final msg = await widget.controller.signInMicrosoft(
-        demo: false,
-        emailHint: _workEmailCtrl.text.trim(),
-      );
+      final msg = await action();
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 6)),
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đăng nhập Microsoft 365 thất bại: $e')),
+          SnackBar(content: Text('Chưa kết nối được: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _connecting = false);
     }
+  }
+
+  Future<void> _handleMicrosoftSignIn() async {
+    await _saveCurrentConfig();
+    await _runConnect(
+      () => widget.controller.connectMicrosoft(
+        emailHint: _workEmailCtrl.text.trim(),
+      ),
+    );
   }
 
   Future<void> _handleGoogleSignIn() async {
     await _saveCurrentConfig();
-    try {
-      final msg = await widget.controller.signInGoogle(
-        demo: false,
+    await _runConnect(
+      () => widget.controller.connectGoogle(
         emailHint: _workEmailCtrl.text.trim(),
-      );
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đăng nhập Google thất bại: $e')),
-        );
-      }
+      ),
+    );
+  }
+
+  String _accountSubtitle({
+    required bool cloudSignedIn,
+    required String? cloudEmail,
+    required bool demo,
+    required List<DeviceAccount> deviceAccs,
+    required String idleText,
+  }) {
+    final parts = <String>[];
+    if (cloudSignedIn && cloudEmail != null) {
+      parts.add('$cloudEmail${demo ? " (Demo)" : ""}');
     }
+    for (final a in deviceAccs) {
+      if (a.name != cloudEmail) parts.add('${a.name} · ${a.contactCount}');
+    }
+    return parts.isEmpty ? idleText : parts.join('  ·  ');
   }
 
   Future<void> _handleCustomDomainSignIn() async {
@@ -284,7 +289,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Đăng nhập tin cậy 1 chạm (hỗ trợ Mật khẩu + 2FA)',
+                              'Kết nối 1 chạm như Google Danh bạ · Mật khẩu + 2FA',
                               style: TextStyle(color: p.muted, fontSize: 12),
                             ),
                           ],
@@ -325,31 +330,83 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Clean 1-Tap Sign-In Cards (Zero Technical Clutter!)
+                  // Clean 1-Tap Connect Cards — like Google Contacts
                   _ProviderCard(
-                    title: 'Tiếp tục với Microsoft 365',
-                    subtitle: session.isMicrosoftSignedIn
-                        ? '${session.microsoftEmail}${session.microsoftDemoMode ? " (Demo)" : ""}'
-                        : 'Email cơ quan · Mật khẩu · Xác thực 2 lớp (2FA)',
+                    title: 'Microsoft 365 / Outlook',
+                    subtitle: _accountSubtitle(
+                      cloudSignedIn: session.isMicrosoftSignedIn,
+                      cloudEmail: session.microsoftEmail,
+                      demo: session.microsoftDemoMode,
+                      deviceAccs: widget.controller.deviceMicrosoftAccounts,
+                      idleText: 'Email cơ quan · Mật khẩu · 2FA',
+                    ),
                     accentColor: const Color(0xFF0A84FF),
                     icon: CupertinoIcons.building_2_fill,
-                    isSignedIn: session.isMicrosoftSignedIn,
-                    onSignIn: _handleMicrosoftSignIn,
+                    isCloudSignedIn: session.isMicrosoftSignedIn,
+                    isDeviceLinked:
+                        widget.controller.deviceMicrosoftAccounts.isNotEmpty,
+                    busy: _connecting,
+                    onConnect: _handleMicrosoftSignIn,
+                    onResync: () => _runConnect(
+                      widget.controller.resyncDeviceAccounts,
+                    ),
                     onSignOut: () => widget.controller.signOutMicrosoft(),
                   ),
                   const SizedBox(height: 10),
 
                   _ProviderCard(
-                    title: 'Tiếp tục với Google',
-                    subtitle: session.isGoogleSignedIn
-                        ? '${session.googleEmail}${session.googleDemoMode ? " (Demo)" : ""}'
-                        : 'Google Workspace · Gmail · Xác thực 2 lớp (2FA)',
+                    title: 'Google',
+                    subtitle: _accountSubtitle(
+                      cloudSignedIn: session.isGoogleSignedIn,
+                      cloudEmail: session.googleEmail,
+                      demo: session.googleDemoMode,
+                      deviceAccs: widget.controller.deviceGoogleAccounts,
+                      idleText: 'Gmail · Google Workspace · 2FA',
+                    ),
                     accentColor: const Color(0xFF34C759),
                     icon: CupertinoIcons.globe,
-                    isSignedIn: session.isGoogleSignedIn,
-                    onSignIn: _handleGoogleSignIn,
+                    isCloudSignedIn: session.isGoogleSignedIn,
+                    isDeviceLinked:
+                        widget.controller.deviceGoogleAccounts.isNotEmpty,
+                    busy: _connecting,
+                    onConnect: _handleGoogleSignIn,
+                    onResync: () => _runConnect(
+                      widget.controller.resyncDeviceAccounts,
+                    ),
                     onSignOut: () => widget.controller.signOutGoogle(),
                   ),
+                  if (AndroidAccountsBridge.isSupported) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          minimumSize: const Size(0, 30),
+                          onPressed: () async {
+                            Navigator.of(context).pop();
+                            await widget.controller.openAddAnyAccount();
+                          },
+                          child: Text(
+                            '+ Thêm tài khoản khác',
+                            style: TextStyle(color: p.blue, fontSize: 12),
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          minimumSize: const Size(0, 30),
+                          onPressed: () async {
+                            Navigator.of(context).pop();
+                            await widget.controller.openAccountSyncSettings();
+                          },
+                          child: Text(
+                            'Quản lý đồng bộ',
+                            style: TextStyle(color: p.muted, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 10),
 
                   // 1-Tap Import File & Check Update side-by-side
@@ -654,8 +711,11 @@ class _ProviderCard extends StatelessWidget {
     required this.subtitle,
     required this.accentColor,
     required this.icon,
-    required this.isSignedIn,
-    required this.onSignIn,
+    required this.isCloudSignedIn,
+    required this.isDeviceLinked,
+    required this.busy,
+    required this.onConnect,
+    required this.onResync,
     required this.onSignOut,
   });
 
@@ -663,13 +723,17 @@ class _ProviderCard extends StatelessWidget {
   final String subtitle;
   final Color accentColor;
   final IconData icon;
-  final bool isSignedIn;
-  final VoidCallback onSignIn;
+  final bool isCloudSignedIn;
+  final bool isDeviceLinked;
+  final bool busy;
+  final VoidCallback onConnect;
+  final VoidCallback onResync;
   final VoidCallback onSignOut;
 
   @override
   Widget build(BuildContext context) {
     final p = ApplePalette.of(context);
+    final connected = isCloudSignedIn || isDeviceLinked;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -693,18 +757,34 @@ class _ProviderCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: p.text,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (connected) ...[
+                      const SizedBox(width: 6),
+                      const Icon(
+                        CupertinoIcons.checkmark_seal_fill,
+                        size: 14,
+                        color: Color(0xFF34C759),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.muted, fontSize: 12),
                 ),
@@ -712,7 +792,12 @@ class _ProviderCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (isSignedIn)
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: CupertinoActivityIndicator(radius: 9),
+            )
+          else if (isCloudSignedIn)
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               onPressed: onSignOut,
@@ -721,12 +806,21 @@ class _ProviderCard extends StatelessWidget {
                 style: TextStyle(color: p.red, fontSize: 13),
               ),
             )
+          else if (isDeviceLinked)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              onPressed: onResync,
+              child: Text(
+                'Đồng bộ',
+                style: TextStyle(color: p.blue, fontSize: 13),
+              ),
+            )
           else
             CupertinoButton.filled(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               minimumSize: const Size(0, 32),
-              onPressed: onSignIn,
-              child: const Text('Đăng nhập', style: TextStyle(fontSize: 12)),
+              onPressed: onConnect,
+              child: const Text('Kết nối', style: TextStyle(fontSize: 12)),
             ),
         ],
       ),

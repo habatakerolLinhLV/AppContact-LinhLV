@@ -25,6 +25,15 @@ class AppOAuthDefaults {
     defaultValue: 'common',
   );
 
+  /// Google "Web application" Client ID — required by google_sign_in v7 on
+  /// Android as `serverClientId` (the Android Client ID with package name +
+  /// SHA-1 must also exist in the same Google Cloud project).
+  static const String googleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+    defaultValue: '',
+  );
+
   static bool get hasBuiltInGoogle => googleClientId.isNotEmpty;
   static bool get hasBuiltInMicrosoft => microsoftClientId.isNotEmpty;
+  static bool get hasGoogleServerClientId => googleServerClientId.isNotEmpty;
 }

@@ -1,7 +1,20 @@
 package vn.appcontact.app_contact
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Intent
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Email
+import android.provider.ContactsContract.CommonDataKinds.Organization
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -11,6 +24,13 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val pickFileRequestCode = 4301
     private var pendingFileResult: MethodChannel.Result? = null
+
+    private var accountsChannel: MethodChannel? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var contactsObserver: ContentObserver? = null
+    private val notifyContactsChanged = Runnable {
+        accountsChannel?.invokeMethod("contactsChanged", null)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -49,7 +69,7 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         try {
-                            val zaloUri = android.net.Uri.parse("https://zalo.me/$phone")
+                            val zaloUri = Uri.parse("https://zalo.me/$phone")
                             val intent = Intent(Intent.ACTION_VIEW, zaloUri).apply {
                                 setPackage("com.zing.zalo")
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -81,6 +101,251 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // ---- Native Account Bridge (Google / Exchange / Office 365 / Outlook synced on device) ----
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app_contact/accounts")
+        accountsChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getSyncedContacts" -> runInBackground(result) { querySyncedContacts() }
+                "getAccounts" -> runInBackground(result) { queryAccounts() }
+                "getAuthenticatorTypes" -> {
+                    try {
+                        val types = AccountManager.get(this).authenticatorTypes.map { it.type }
+                        result.success(types)
+                    } catch (e: Exception) {
+                        result.success(emptyList<String>())
+                    }
+                }
+                "openAddAccount" -> {
+                    val types = call.argument<List<String>>("types")
+                    result.success(openAddAccount(types))
+                }
+                "openSyncSettings" -> {
+                    result.success(startSafely(Intent(Settings.ACTION_SYNC_SETTINGS)))
+                }
+                "requestSync" -> {
+                    val list = call.argument<List<Map<String, String>>>("accounts") ?: emptyList()
+                    var count = 0
+                    for (item in list) {
+                        val name = item["name"] ?: continue
+                        val type = item["type"] ?: continue
+                        try {
+                            val extras = Bundle().apply {
+                                putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                                putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                            }
+                            ContentResolver.requestSync(
+                                Account(name, type),
+                                ContactsContract.AUTHORITY,
+                                extras
+                            )
+                            count++
+                        } catch (_: Exception) {
+                        }
+                    }
+                    result.success(count)
+                }
+                "isPackageInstalled" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    result.success(packageManager.getLaunchIntentForPackage(pkg) != null)
+                }
+                "launchPackage" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    val intent = packageManager.getLaunchIntentForPackage(pkg)
+                    result.success(intent != null && startSafely(intent))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        registerContactsObserver()
+    }
+
+    private fun runInBackground(result: MethodChannel.Result, block: () -> Any?) {
+        Thread {
+            try {
+                val value = block()
+                mainHandler.post { result.success(value) }
+            } catch (e: SecurityException) {
+                mainHandler.post { result.error("PERMISSION_DENIED", e.message, null) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error("QUERY_ERROR", e.message, null) }
+            }
+        }.start()
+    }
+
+    private fun startSafely(intent: Intent): Boolean {
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openAddAccount(types: List<String>?): Boolean {
+        val intent = Intent(Settings.ACTION_ADD_ACCOUNT)
+        if (!types.isNullOrEmpty()) {
+            intent.putExtra(Settings.EXTRA_ACCOUNT_TYPES, types.toTypedArray())
+        }
+        if (startSafely(intent)) return true
+        // Fallback: generic add-account screen, then the Accounts settings page.
+        if (startSafely(Intent(Settings.ACTION_ADD_ACCOUNT))) return true
+        return startSafely(Intent(Settings.ACTION_SYNC_SETTINGS))
+    }
+
+    /** Reads every non-deleted raw contact together with its owning system account. */
+    private fun querySyncedContacts(): List<Map<String, Any?>> {
+        val byRaw = LinkedHashMap<Long, HashMap<String, Any?>>()
+
+        contentResolver.query(
+            ContactsContract.RawContacts.CONTENT_URI,
+            arrayOf(
+                ContactsContract.RawContacts._ID,
+                ContactsContract.RawContacts.ACCOUNT_NAME,
+                ContactsContract.RawContacts.ACCOUNT_TYPE,
+                ContactsContract.RawContacts.DISPLAY_NAME_PRIMARY
+            ),
+            "${ContactsContract.RawContacts.DELETED}=0",
+            null,
+            null
+        )?.use { c ->
+            val iId = c.getColumnIndexOrThrow(ContactsContract.RawContacts._ID)
+            val iName = c.getColumnIndexOrThrow(ContactsContract.RawContacts.ACCOUNT_NAME)
+            val iType = c.getColumnIndexOrThrow(ContactsContract.RawContacts.ACCOUNT_TYPE)
+            val iDisplay = c.getColumnIndexOrThrow(ContactsContract.RawContacts.DISPLAY_NAME_PRIMARY)
+            while (c.moveToNext()) {
+                val id = c.getLong(iId)
+                byRaw[id] = hashMapOf(
+                    "rawId" to id,
+                    "accountName" to c.getString(iName),
+                    "accountType" to c.getString(iType),
+                    "name" to c.getString(iDisplay)
+                )
+            }
+        }
+
+        if (byRaw.isEmpty()) return emptyList()
+
+        contentResolver.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Data.RAW_CONTACT_ID,
+                ContactsContract.Data.MIMETYPE,
+                ContactsContract.Data.DATA1,
+                ContactsContract.Data.DATA4,
+                ContactsContract.Data.DATA5
+            ),
+            "${ContactsContract.Data.MIMETYPE} IN (?,?,?)",
+            arrayOf(
+                Phone.CONTENT_ITEM_TYPE,
+                Email.CONTENT_ITEM_TYPE,
+                Organization.CONTENT_ITEM_TYPE
+            ),
+            null
+        )?.use { c ->
+            val iRaw = c.getColumnIndexOrThrow(ContactsContract.Data.RAW_CONTACT_ID)
+            val iMime = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
+            val iD1 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
+            val iD4 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA4)
+            val iD5 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA5)
+            while (c.moveToNext()) {
+                val m = byRaw[c.getLong(iRaw)] ?: continue
+                val d1 = c.getString(iD1)
+                when (c.getString(iMime)) {
+                    Phone.CONTENT_ITEM_TYPE ->
+                        if (m["phone"] == null && !d1.isNullOrBlank()) m["phone"] = d1
+                    Email.CONTENT_ITEM_TYPE ->
+                        if (m["email"] == null && !d1.isNullOrBlank()) m["email"] = d1
+                    Organization.CONTENT_ITEM_TYPE -> {
+                        if (m["company"] == null) m["company"] = d1
+                        if (m["title"] == null) m["title"] = c.getString(iD4)
+                        if (m["department"] == null) m["department"] = c.getString(iD5)
+                    }
+                }
+            }
+        }
+
+        return byRaw.values.toList()
+    }
+
+    /** Lists system accounts (with the number of contacts each one syncs). */
+    private fun queryAccounts(): List<Map<String, Any?>> {
+        val counts = LinkedHashMap<String, Int>()
+        val names = HashMap<String, Pair<String?, String?>>()
+
+        contentResolver.query(
+            ContactsContract.RawContacts.CONTENT_URI,
+            arrayOf(
+                ContactsContract.RawContacts.ACCOUNT_NAME,
+                ContactsContract.RawContacts.ACCOUNT_TYPE
+            ),
+            "${ContactsContract.RawContacts.DELETED}=0",
+            null,
+            null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(0)
+                val type = c.getString(1)
+                val key = "${type ?: ""}|${name ?: ""}"
+                counts[key] = (counts[key] ?: 0) + 1
+                names[key] = Pair(name, type)
+            }
+        }
+
+        try {
+            for (acc in AccountManager.get(this).accounts) {
+                val key = "${acc.type}|${acc.name}"
+                if (!counts.containsKey(key)) {
+                    counts[key] = 0
+                    names[key] = Pair(acc.name, acc.type)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return counts.map { (key, count) ->
+            val pair = names[key]
+            mapOf(
+                "name" to pair?.first,
+                "type" to pair?.second,
+                "count" to count
+            )
+        }
+    }
+
+    private fun registerContactsObserver() {
+        try {
+            val observer = object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    // Debounce: account syncs write contacts in many small batches.
+                    mainHandler.removeCallbacks(notifyContactsChanged)
+                    mainHandler.postDelayed(notifyContactsChanged, 2500)
+                }
+            }
+            contentResolver.registerContentObserver(
+                ContactsContract.Contacts.CONTENT_URI,
+                true,
+                observer
+            )
+            contactsObserver = observer
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(notifyContactsChanged)
+        contactsObserver?.let {
+            try {
+                contentResolver.unregisterContentObserver(it)
+            } catch (_: Exception) {
+            }
+        }
+        contactsObserver = null
+        accountsChannel = null
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")

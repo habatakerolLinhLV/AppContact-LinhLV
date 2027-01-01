@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_contacts/flutter_contacts.dart';
 
 import '../../domain/models/contact_model.dart';
+import 'android_accounts_ds.dart';
 
 /// Reads native device contacts on Android, iOS, and macOS (including synced iCloud contacts).
 class DeviceContactsDataSource {
@@ -18,6 +19,13 @@ class DeviceContactsDataSource {
       if (status != PermissionStatus.granted &&
           status != PermissionStatus.limited) {
         return [];
+      }
+
+      // Android: read contacts grouped by their system account
+      // (Google / Exchange / Office 365 / Outlook) — like Google Contacts.
+      if (AndroidAccountsBridge.isSupported) {
+        final synced = await AndroidAccountsBridge.instance.getSyncedContacts();
+        if (synced != null) return synced;
       }
 
       final raw = await FlutterContacts.getAll(

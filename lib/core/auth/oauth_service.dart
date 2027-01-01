@@ -12,6 +12,17 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_oauth_defaults.dart';
 
+/// Thrown when no OAuth Client ID is embedded for a cloud provider, so the
+/// caller can fall back to the system-account (device sync) path.
+class CloudAuthNotConfigured implements Exception {
+  const CloudAuthNotConfigured(this.provider);
+  final String provider;
+
+  @override
+  String toString() =>
+      'Chưa cấu hình đăng nhập Cloud cho $provider — dùng tài khoản trên máy.';
+}
+
 class DomainSession {
   final String? googleEmail;
   final String? googleAccessToken;
@@ -224,7 +235,11 @@ class OAuthService {
 
   Future<void> _ensureGoogleNativeInitialized() async {
     if (_googleNativeInitialized) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(
+      serverClientId: AppOAuthDefaults.hasGoogleServerClientId
+          ? AppOAuthDefaults.googleServerClientId
+          : null,
+    );
     _googleNativeInitialized = true;
   }
 
@@ -246,25 +261,31 @@ class OAuthService {
     }
 
     // Native Android Account Picker flow (identical to Google Contacts!)
-    if (!kIsWeb && Platform.isAndroid && config.googleClientId.isEmpty) {
-      await _ensureGoogleNativeInitialized();
-      final account = await GoogleSignIn.instance.authenticate(
-        scopeHint: googleScopes,
-      );
-      final auth = await account.authorizationClient.authorizeScopes(
-        googleScopes,
-      );
-      final accessToken = auth.accessToken;
-      await prefs.setString(_kGoogleEmail, account.email);
-      await prefs.setBool(_kGoogleDemo, false);
-      await _secureStorage.write(key: _kGoogleToken, value: accessToken);
-      return loadSession();
+    // google_sign_in v7 REQUIRES a serverClientId (Web Client ID) on Android.
+    if (!kIsWeb && Platform.isAndroid && AppOAuthDefaults.hasGoogleServerClientId) {
+      try {
+        await _ensureGoogleNativeInitialized();
+        final account = await GoogleSignIn.instance.authenticate(
+          scopeHint: googleScopes,
+        );
+        final auth = await account.authorizationClient.authorizeScopes(
+          googleScopes,
+        );
+        final accessToken = auth.accessToken;
+        await prefs.setString(_kGoogleEmail, account.email);
+        await prefs.setBool(_kGoogleDemo, false);
+        await _secureStorage.write(key: _kGoogleToken, value: accessToken);
+        return await loadSession();
+      } on GoogleSignInException catch (e) {
+        if (e.code == GoogleSignInExceptionCode.canceled) {
+          throw Exception('Bạn đã hủy đăng nhập Google.');
+        }
+        throw Exception('Google từ chối đăng nhập (${e.code.name}).');
+      }
     }
 
     if (config.googleClientId.isEmpty || kIsWeb) {
-      throw Exception(
-        'Chưa nhập Google OAuth Client ID. Vui lòng dán Client ID từ Google Cloud Console để đăng nhập Google + 2FA.',
-      );
+      throw const CloudAuthNotConfigured('Google');
     }
 
     final tokenData = await _performLoopbackPkce(
@@ -302,7 +323,7 @@ class OAuthService {
   /// Refreshes Google access token silently using Native GoogleSignIn on Android
   /// or stored refresh_token on Desktop.
   Future<String?> refreshGoogleTokenIfNeeded() async {
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && Platform.isAndroid && AppOAuthDefaults.hasGoogleServerClientId) {
       try {
         await _ensureGoogleNativeInitialized();
         final auth = await GoogleSignIn.instance.authorizationClient
@@ -368,9 +389,7 @@ class OAuthService {
     }
 
     if (config.microsoftClientId.isEmpty || kIsWeb) {
-      throw Exception(
-        'Chưa nhập Microsoft Application (Client) ID. Vui lòng dán Client ID từ Microsoft Entra ID để mở trang đăng nhập Microsoft 365 + 2FA.',
-      );
+      throw const CloudAuthNotConfigured('Microsoft 365');
     }
 
     final effectiveHint = (emailHint ?? config.workEmailHint).trim();
