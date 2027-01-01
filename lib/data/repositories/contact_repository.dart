@@ -1,4 +1,6 @@
 import 'dart:isolate';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/auth/oauth_service.dart';
@@ -11,6 +13,12 @@ import '../datasources/google_contacts_ds.dart';
 import '../datasources/microsoft_contacts_ds.dart';
 import '../local/app_database.dart';
 
+class ContactSyncResult {
+  const ContactSyncResult(this.contacts, this.failedSources);
+  final List<AppContact> contacts;
+  final List<String> failedSources;
+}
+
 class ContactRepository {
   ContactRepository({
     AppDatabase? db,
@@ -19,12 +27,12 @@ class ContactRepository {
     MicrosoftContactsDataSource? microsoftDs,
     CustomDomainDataSource? customDomainDs,
     FileImportDataSource? fileImportDs,
-  })  : _db = db ?? AppDatabase.instance,
-        _deviceDs = deviceDs ?? DeviceContactsDataSource(),
-        _googleDs = googleDs ?? GoogleContactsDataSource(),
-        _microsoftDs = microsoftDs ?? MicrosoftContactsDataSource(),
-        _customDomainDs = customDomainDs ?? CustomDomainDataSource(),
-        _fileImportDs = fileImportDs ?? FileImportDataSource();
+  }) : _db = db ?? AppDatabase.instance,
+       _deviceDs = deviceDs ?? DeviceContactsDataSource(),
+       _googleDs = googleDs ?? GoogleContactsDataSource(),
+       _microsoftDs = microsoftDs ?? MicrosoftContactsDataSource(),
+       _customDomainDs = customDomainDs ?? CustomDomainDataSource(),
+       _fileImportDs = fileImportDs ?? FileImportDataSource();
 
   final AppDatabase _db;
   final DeviceContactsDataSource _deviceDs;
@@ -37,57 +45,179 @@ class ContactRepository {
 
   Future<int> importContactsFromFile() => _fileImportDs.pickAndImportFile();
 
-  Future<List<AppContact>> syncAll(DomainSession session) async {
-    final futures = <Future<List<AppContact>>>[];
+  static Map<String, String> _sourceKeys(DomainSession session) {
+    String account(String provider, String email, bool demo) =>
+        '$provider:${demo ? "demo" : "live"}:${email.trim().toLowerCase()}';
+    return {
+      'device': 'device',
+      'local': 'local',
+      'file': 'file',
+      if (session.isGoogleSignedIn)
+        'google': account(
+          'google',
+          session.googleEmail!,
+          session.googleDemoMode,
+        ),
+      if (session.isMicrosoftSignedIn)
+        'microsoft': account(
+          'microsoft',
+          session.microsoftEmail!,
+          session.microsoftDemoMode,
+        ),
+      if (session.isCustomDomainSignedIn)
+        'custom': account('custom', session.customDomainEmail!, false),
+    };
+  }
 
-    // 1. Google Workspace + Gmail Personal + Other Contacts (with 401 auto-refresh)
-    if (session.isGoogleSignedIn) {
-      if (session.googleDemoMode || session.googleAccessToken == null) {
-        futures.add(Future.value(DemoContactsDataSource.googleWorkspaceDemo()));
+  Future<List<AppContact>> pruneInactive(
+    DomainSession session, {
+    DomainSession? previous,
+  }) async {
+    final keys = _sourceKeys(session);
+    final snapshots = await _db.readSourceSnapshots();
+    if (snapshots == null) {
+      // Legacy mergers cannot separate individual fields. Drop affected rows
+      // conservatively; the next complete sync rebuilds them from clean inputs.
+      final before = previous == null ? keys : _sourceKeys(previous);
+      final blocked = <String>{
+        if ((!keys.containsKey('google') && !keys.containsKey('custom')) ||
+            keys['google'] != before['google'] ||
+            keys['custom'] != before['custom'])
+          ContactSource.googleWorkspace,
+        if (!keys.containsKey('google') || keys['google'] != before['google'])
+          ContactSource.googlePersonal,
+        if (!keys.containsKey('microsoft') ||
+            keys['microsoft'] != before['microsoft'])
+          ContactSource.microsoft365,
+      };
+      final old = await _db.getAllContacts();
+      final kept = old
+          .where((item) => !item.sources.any(blocked.contains))
+          .toList();
+      if (kept.length != old.length) await _db.replaceAllContacts(kept);
+      return kept;
+    }
+    final activeKeys = keys.values.toSet();
+    final retained = Map<String, List<AppContact>>.of(snapshots)
+      ..removeWhere((key, _) => !activeKeys.contains(key));
+    if (retained.length == snapshots.length) return _db.getAllContacts();
+    final contacts = await _mergeAsync(retained);
+    await _db.replaceAllContacts(contacts, snapshots: retained);
+    return contacts;
+  }
+
+  static Future<List<AppContact>> _mergeAsync(
+    Map<String, List<AppContact>> snapshots,
+  ) async {
+    final raw = snapshots.values.expand((items) => items).toList();
+    return kIsWeb
+        ? mergeAndSortContacts(raw)
+        : await Isolate.run(() => mergeAndSortContacts(raw));
+  }
+
+  static String _sourceLabel(String source) => switch (source) {
+    'google' => 'Google',
+    'microsoft' => 'Microsoft 365',
+    'custom' => 'Danh bạ cơ quan',
+    'file' => 'Tệp nhập',
+    _ => 'Thiết bị',
+  };
+
+  Future<List<AppContact>> rememberCreated(
+    DomainSession session,
+    String source,
+    AppContact contact,
+  ) async {
+    final snapshots = await _db.readSourceSnapshots();
+    final key = _sourceKeys(session)[source]!;
+    final List<AppContact> merged;
+    if (snapshots == null) {
+      final current = await _db.getAllContacts();
+      merged = await _mergeAsync({
+        'legacy': [...current, contact],
+      });
+    } else {
+      (snapshots[key] ??= []).add(contact);
+      merged = await _mergeAsync(snapshots);
+    }
+    await _db.replaceAllContacts(
+      merged,
+      snapshots: snapshots,
+      local: source == 'local' ? contact : null,
+    );
+    return merged;
+  }
+
+  Future<ContactSyncResult> syncAll(DomainSession session) async {
+    final keys = _sourceKeys(session);
+    final old = await _db.readSourceSnapshots();
+    final inputs = <String, Future<List<AppContact>> Function()>{
+      'device': _deviceDs.fetchDeviceContacts,
+      'local': _db.localContacts,
+      'file': _fileImportDs.loadImportedContacts,
+      if (session.isGoogleSignedIn)
+        'google': () async {
+          if (session.googleDemoMode) {
+            return DemoContactsDataSource.googleWorkspaceDemo();
+          }
+          final token = session.googleAccessToken;
+          if (token == null) throw StateError('Google session unavailable');
+          return _fetchGoogleWithAutoRefresh(token);
+        },
+      if (session.isMicrosoftSignedIn)
+        'microsoft': () async {
+          if (session.microsoftDemoMode) {
+            return DemoContactsDataSource.microsoft365Demo();
+          }
+          final token = session.microsoftAccessToken;
+          if (token == null) throw StateError('Microsoft session unavailable');
+          return _fetchMicrosoftWithAutoRefresh(token);
+        },
+      if (session.isCustomDomainSignedIn)
+        'custom': () async {
+          final token = session.customDomainAccessToken;
+          if (token == null) throw StateError('Domain session unavailable');
+          return _fetchCustomDomainWithAutoRefresh(token);
+        },
+    };
+    final failed = <String>[];
+    final next = <String, List<AppContact>>{};
+    final fetched = await Future.wait(
+      inputs.entries.map((entry) async {
+        try {
+          return (entry.key, await entry.value());
+        } catch (_) {
+          return (entry.key, null);
+        }
+      }),
+    );
+    for (final (source, rows) in fetched) {
+      final key = keys[source]!;
+      if (rows != null) {
+        next[key] = rows;
       } else {
-        futures.add(_fetchGoogleWithAutoRefresh(session.googleAccessToken!));
+        failed.add(_sourceLabel(source));
+        final previousRows = old?[key];
+        if (previousRows != null) next[key] = previousRows;
       }
     }
-
-    // 2. Microsoft 365 / Entra ID (3 Graph endpoints with 401 auto-refresh)
-    if (session.isMicrosoftSignedIn) {
-      if (session.microsoftDemoMode || session.microsoftAccessToken == null) {
-        futures.add(Future.value(DemoContactsDataSource.microsoft365Demo()));
-      } else {
-        futures.add(_fetchMicrosoftWithAutoRefresh(session.microsoftAccessToken!));
-      }
+    // On upgrade the old merged rows cannot be assigned to accounts safely.
+    // Preserve them until the first completely successful baseline.
+    if (old == null && failed.isNotEmpty) {
+      return ContactSyncResult(await _db.getAllContacts(), failed);
     }
-
-    // 3. Other Corporate Domain (Generic OIDC with 401 auto-refresh)
-    if (session.isCustomDomainSignedIn &&
-        session.customDomainAccessToken != null) {
-      futures.add(
-        _fetchCustomDomainWithAutoRefresh(session.customDomainAccessToken!),
-      );
-    }
-
-    // 4. Imported vCard (.vcf) / CSV contacts
-    futures.add(_fileImportDs.loadImportedContacts());
-
-    // 5. Native Device / iCloud Contacts
-    futures.add(_deviceDs.fetchDeviceContacts());
-
-    final batches = await Future.wait(futures);
-    final allRaw = batches.expand((e) => e).toList();
-
-    final result = kIsWeb
-        ? mergeAndSortContacts(allRaw)
-        : await Isolate.run(() => mergeAndSortContacts(allRaw));
-
-    await _db.replaceAllContacts(result);
-    return result;
+    final contacts = await _mergeAsync(next);
+    await _db.replaceAllContacts(contacts, snapshots: next);
+    return ContactSyncResult(contacts, failed);
   }
 
   Future<List<AppContact>> _fetchGoogleWithAutoRefresh(String token) async {
     try {
       return await _googleDs.fetchAllGoogleContacts(token);
-    } catch (_) {
-      final refreshed = await OAuthService.instance.refreshGoogleTokenIfNeeded();
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 401) rethrow;
+      final refreshed = await OAuthService.instance
+          .refreshGoogleTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
         return _googleDs.fetchAllGoogleContacts(refreshed);
       }
@@ -98,9 +228,10 @@ class ContactRepository {
   Future<List<AppContact>> _fetchMicrosoftWithAutoRefresh(String token) async {
     try {
       return await _microsoftDs.fetchAllMicrosoftContacts(token);
-    } catch (_) {
-      final refreshed =
-          await OAuthService.instance.refreshMicrosoftTokenIfNeeded();
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 401) rethrow;
+      final refreshed = await OAuthService.instance
+          .refreshMicrosoftTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
         return _microsoftDs.fetchAllMicrosoftContacts(refreshed);
       }
@@ -118,9 +249,10 @@ class ContactRepository {
         apiUrl: config.customContactsApiUrl,
         accessToken: token,
       );
-    } catch (_) {
-      final refreshed =
-          await OAuthService.instance.refreshCustomDomainTokenIfNeeded();
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 401) rethrow;
+      final refreshed = await OAuthService.instance
+          .refreshCustomDomainTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
         return _customDomainDs.fetchContacts(
           apiUrl: config.customContactsApiUrl,
@@ -170,6 +302,7 @@ class ContactRepository {
           jobTitle: existing.jobTitle ?? item.jobTitle,
           officeLocation: existing.officeLocation ?? item.officeLocation,
           photoUrl: existing.photoUrl ?? item.photoUrl,
+          profiles: {...existing.profiles, ...item.profiles}.toList(),
           sources: {...existing.sources, ...item.sources}.toList(),
         );
       }
@@ -183,17 +316,13 @@ class ContactRepository {
       }
     }
 
-    final sorted = merged.toList()
-      ..sort(
-        (a, b) => AppContact.removeVietnameseDiacritics(a.displayName)
-            .compareTo(AppContact.removeVietnameseDiacritics(b.displayName)),
-      );
+    final sorted = merged.toList();
+    final names = <String, String>{};
+    String key(AppContact c) => names[c.displayName] ??=
+        AppContact.removeVietnameseDiacritics(c.displayName);
+    sorted.sort((a, b) => key(a).compareTo(key(b)));
     for (final c in sorted) {
-      c.matchesNormalizedQuery('', '');
-      c.acronym;
-      c.phoneDigits;
-      c.groupLetter;
-      c.subtitle;
+      c.prepareForList();
     }
     return sorted;
   }

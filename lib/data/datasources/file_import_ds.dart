@@ -21,15 +21,11 @@ class FileImportDataSource {
 
   Future<List<AppContact>> loadImportedContacts() async {
     if (kIsWeb) return [];
-    try {
-      final file = await _storageFile();
-      if (!await file.exists()) return [];
-      final raw = await file.readAsString();
-      final decoded = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-      return decoded.map(AppContact.fromMap).toList();
-    } catch (_) {
-      return [];
-    }
+    final file = await _storageFile();
+    if (!await file.exists()) return [];
+    final raw = await file.readAsString();
+    final decoded = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+    return decoded.map(AppContact.fromMap).toList();
   }
 
   Future<int> pickAndImportFile() async {
@@ -84,6 +80,7 @@ class FileImportDataSource {
       String? name;
       final phones = <String>[];
       final emails = <String>[];
+      final profiles=<String>[];
       String? department;
       String? title;
 
@@ -95,7 +92,9 @@ class FileImportDataSource {
         final value = line.substring(colon + 1).trim();
         if (value.isEmpty) continue;
 
-        if (key == 'FN' || key.startsWith('FN;')) {
+        if(key=='URL'||key.startsWith('URL;')){
+          profiles.add(value);
+        } else if (key == 'FN' || key.startsWith('FN;')) {
           name ??= value;
         } else if (key == 'TEL' || key.startsWith('TEL;')) {
           phones.add(value);
@@ -117,6 +116,7 @@ class FileImportDataSource {
           AppContact(
             id: 'import_vcf_${idx}_${(email ?? phone ?? name).hashCode}',
             displayName: name ?? email ?? phone ?? 'Liên hệ',
+            profiles:AppContact.knownProfiles(profiles),
             phones: phones,
             emails: emails,
             department: department,

@@ -12,6 +12,7 @@ import '../../domain/models/contact_model.dart';
 import '../controllers/contact_controller.dart';
 import '../widgets/account_signin_sheet.dart';
 import '../widgets/contact_avatar.dart';
+import '../widgets/contact_entry.dart';
 import '../widgets/contact_detail_view.dart';
 import '../widgets/ott_icons.dart';
 import '../widgets/update_dialog.dart';
@@ -27,7 +28,21 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _mobileScrollCtrl = ScrollController();
-  int _mobileTabIndex = 0; // 0 = Tất cả, 1 = Cơ quan
+  int _mobileTabIndex = 0;
+  Future<void> _dial() async {
+    FocusScope.of(context).unfocus();
+    final c = await Navigator.push<AppContact>(
+      context,
+      CupertinoPageRoute(builder: (_) => DialPad(widget.controller)),
+    );
+    if (!mounted || c == null) return;
+    if (MediaQuery.sizeOf(context).width < 840) {
+      _openMobileDetail(context, c);
+    } else {
+      widget.controller.selectContact(c.id);
+    }
+  }
+
   String? _activeIndexLetter;
   final GlobalKey _listSliverKey = GlobalKey();
 
@@ -81,11 +96,12 @@ class _HomeScreenState extends State<HomeScreen> {
     // Keep the section header below the pinned navigation bar.
     final pinnedBar =
         kMinInteractiveDimensionCupertino + MediaQuery.paddingOf(context).top;
-    final target = (sliver.constraints.precedingScrollExtent +
-            _listTopPadding +
-            sectionOffset -
-            pinnedBar)
-        .clamp(0.0, _mobileScrollCtrl.position.maxScrollExtent);
+    final target =
+        (sliver.constraints.precedingScrollExtent +
+                _listTopPadding +
+                sectionOffset -
+                pinnedBar)
+            .clamp(0.0, _mobileScrollCtrl.position.maxScrollExtent);
     _mobileScrollCtrl.jumpTo(target);
   }
 
@@ -93,14 +109,43 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
     return ListenableBuilder(
       listenable: widget.controller,
-      builder: (context, _) {
-        final width = MediaQuery.of(context).size.width;
-        if (width >= 840) {
-          return _buildDesktopLayout(context);
-        }
-        return _buildMobileLayout(context);
+      child: width < 840 ? _buildSearchBar(context) : null,
+      builder: (context, searchBar) {
+        final layout = width >= 840
+            ? _buildDesktopLayout(context)
+            : _buildMobileLayout(context, searchBar!);
+        final warning = widget.controller.syncWarning;
+        if (warning == null) return layout;
+        final colors = Theme.of(context).colorScheme;
+        return Column(
+          children: [
+            Expanded(child: layout),
+            Material(
+              color: colors.secondaryContainer,
+              child: SafeArea(
+                top: false,
+                child: Semantics(
+                  liveRegion: true,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Center(
+                      child: Text(
+                        warning,
+                        style: TextStyle(color: colors.onSecondaryContainer),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
       },
     );
   }
@@ -218,6 +263,22 @@ class _HomeScreenState extends State<HomeScreen> {
                     physics: const BouncingScrollPhysics(),
                     padding: const EdgeInsets.all(12),
                     children: [
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          leading: const Icon(Icons.person_add_outlined),
+                          title: const Text('Thêm liên hệ'),
+                          onTap: () => addPerson(context, ctrl),
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          leading: const Icon(Icons.dialpad),
+                          title: const Text('Bàn phím'),
+                          onTap: _dial,
+                        ),
+                      ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
                         child: Text(
@@ -230,7 +291,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       ...sources.map((src) {
-                        final active = ctrl.sourceFilter == src &&
+                        final active =
+                            ctrl.sourceFilter == src &&
                             ctrl.departmentFilter == null;
                         return _SidebarItem(
                           label: ContactSource.label(src),
@@ -329,13 +391,40 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ===================== iOS / MOBILE 120Hz ZERO-JANK LAYOUT =====================
-  Widget _buildMobileLayout(BuildContext context) {
+  Widget _buildSearchBar(BuildContext context) {
+    final p = ApplePalette.of(context);
+    final ctrl = widget.controller;
+    return SafeArea(
+      top: false,
+      bottom: false,
+      minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: CupertinoSearchTextField(
+        controller: _searchCtrl,
+        backgroundColor: p.card,
+        borderRadius: BorderRadius.circular(24),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 13),
+        placeholder: 'Tìm tên, viết tắt (nmq), 4 số cuối...',
+        style: TextStyle(color: p.text, fontSize: 16),
+        onChanged: (value) {
+          if (_mobileScrollCtrl.hasClients && _mobileScrollCtrl.offset > 0) {
+            _mobileScrollCtrl.jumpTo(0);
+          }
+          ctrl.setSearchQuery(value);
+        },
+      ),
+    );
+  }
+
+  Widget _buildMobileLayout(BuildContext context, Widget searchBar) {
     final p = ApplePalette.of(context);
     final ctrl = widget.controller;
     final view = ctrl.flatView(domainOnly: _mobileTabIndex == 1);
-    final favorites = ctrl.favoriteContacts;
-    final showBanner = !ctrl.session.hasAnyDomain;
-    final showFavorites = favorites.isNotEmpty && ctrl.searchQuery.isEmpty;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final favorites = ctrl.searchQuery.isEmpty
+        ? ctrl.favoriteContacts
+        : const <AppContact>[];
+    final showBanner = !ctrl.session.hasAnyDomain && ctrl.searchQuery.isEmpty;
+    final showFavorites = favorites.isNotEmpty;
 
     final scaler = MediaQuery.textScalerOf(context);
     final headerHeight = ContactController.headerHeightFor(scaler);
@@ -349,382 +438,427 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       backgroundColor: p.background,
-      body: Stack(
+      resizeToAvoidBottomInset: true,
+      body: Column(
         children: [
-          CustomScrollView(
-            controller: _mobileScrollCtrl,
-            cacheExtent: 600,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            slivers: [
-              // Opaque Apple Sliver Navigation Bar (zero per-frame BackdropFilter GPU lag!)
-              CupertinoSliverNavigationBar(
-                backgroundColor: p.card,
-                border: Border(bottom: BorderSide(color: p.border, width: 0.5)),
-                leading: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: () => showAccountSignInSheet(context, ctrl),
-                  child: Text(
-                    'Tài khoản',
-                    style: TextStyle(color: p.blue, fontSize: 15),
+          Expanded(
+            child: Stack(
+              children: [
+                CustomScrollView(
+                  controller: _mobileScrollCtrl,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  cacheExtent: 600,
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
                   ),
-                ),
-                largeTitle: Text(
-                  _mobileTabIndex == 1 ? 'Cơ quan' : 'Danh bạ',
-                  style: TextStyle(color: p.text),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      minimumSize: const Size(0, 30),
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        final isDark =
-                            Theme.of(context).brightness == Brightness.dark;
-                        ctrl.setThemeMode(
-                          isDark ? ThemeMode.light : ThemeMode.dark,
-                        );
-                      },
-                      child: Icon(
-                        Theme.of(context).brightness == Brightness.dark
-                            ? CupertinoIcons.sun_max_fill
-                            : CupertinoIcons.moon_fill,
-                        size: 19,
-                        color: p.blue,
+                  slivers: [
+                    // Opaque Apple Sliver Navigation Bar (zero per-frame BackdropFilter GPU lag!)
+                    CupertinoSliverNavigationBar(
+                      backgroundColor: p.card,
+                      border: Border(
+                        bottom: BorderSide(color: p.border, width: 0.5),
                       ),
-                    ),
-                    CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 30),
-                      onPressed: ctrl.isLoading ? null : () => ctrl.syncNow(),
-                      child: ctrl.isLoading
-                          ? const CupertinoActivityIndicator(radius: 9)
-                          : Text(
-                              'Đồng bộ',
-                              style: TextStyle(color: p.blue, fontSize: 15),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-
-              CupertinoSliverRefreshControl(
-                onRefresh: () => ctrl.syncNow(),
-              ),
-
-              // Search Bar + Source Filter Pills
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                  child: Column(
-                    children: [
-                      CupertinoSearchTextField(
-                        controller: _searchCtrl,
-                        placeholder: 'Tìm tên, viết tắt (nmq), 4 số cuối...',
-                        style: TextStyle(color: p.text, fontSize: 15),
-                        onChanged: ctrl.setSearchQuery,
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        height: math.max(32.0, scaler.scale(12) * 1.5 + 14),
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
-                          itemCount: pills.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 6),
-                          itemBuilder: (context, idx) {
-                            final src = pills[idx];
-                            final active = ctrl.sourceFilter == src;
-                            return GestureDetector(
-                              onTap: () => ctrl.setSourceFilter(src),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 13,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: active ? p.blue : p.card,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: active ? p.blue : p.border,
-                                  ),
-                                ),
-                                child: Text(
-                                  ContactSource.shortLabel(src),
-                                  style: TextStyle(
-                                    color: active ? Colors.white : p.text,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
+                      leading: CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => showAccountSignInSheet(context, ctrl),
+                        child: Text(
+                          'Tài khoản',
+                          style: TextStyle(color: p.blue, fontSize: 15),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Domain Sign-in Banner
-              if (showBanner)
-                SliverToBoxAdapter(
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    padding: const EdgeInsets.all(13),
-                    decoration: BoxDecoration(
-                      color: p.card,
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Chưa kết nối danh bạ cơ quan',
-                                style: TextStyle(
-                                  color: p.text,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Đăng nhập Microsoft 365 / Google có 2FA',
-                                style: TextStyle(color: p.muted, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        CupertinoButton.filled(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          minimumSize: const Size(0, 32),
-                          onPressed: () =>
-                              showAccountSignInSheet(context, ctrl),
-                          child: const Text(
-                            'Đăng nhập',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-              // VIP / Pinned Favorites Quick-Call Strip
-              if (showFavorites)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 0, 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4, bottom: 8),
-                          child: Text(
-                            'GHIM · CHẠM GỌI NGAY',
-                            style: TextStyle(
-                              color: p.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.4,
+                      largeTitle: Text(
+                        _mobileTabIndex == 1 ? 'Cơ quan' : 'Danh bạ',
+                        style: TextStyle(color: p.text),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(34, 36),
+                            onPressed: () => addPerson(context, ctrl),
+                            child: const Icon(
+                              CupertinoIcons.add,
+                              semanticLabel: 'Thêm liên hệ',
                             ),
                           ),
-                        ),
-                        SizedBox(
-                          height: math.max(82.0, scaler.scale(11) * 1.5 + 66),
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            minimumSize: const Size(0, 30),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              final isDark =
+                                  Theme.of(context).brightness ==
+                                  Brightness.dark;
+                              ctrl.setThemeMode(
+                                isDark ? ThemeMode.light : ThemeMode.dark,
+                              );
+                            },
+                            child: Icon(
+                              Theme.of(context).brightness == Brightness.dark
+                                  ? CupertinoIcons.sun_max_fill
+                                  : CupertinoIcons.moon_fill,
+                              size: 19,
+                              color: p.blue,
+                            ),
+                          ),
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(0, 30),
+                            onPressed: ctrl.isLoading
+                                ? null
+                                : () => ctrl.syncNow(),
+                            child: ctrl.isLoading
+                                ? const CupertinoActivityIndicator(radius: 9)
+                                : Text(
+                                    'Đồng bộ',
+                                    style: TextStyle(
+                                      color: p.blue,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    CupertinoSliverRefreshControl(
+                      onRefresh: () => ctrl.syncNow(),
+                    ),
+
+                    // Source filters
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                        child: SizedBox(
+                          height: math.max(32.0, scaler.scale(12) * 1.5 + 14),
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.only(right: 16),
-                            itemCount: favorites.length,
+                            itemCount: pills.length,
                             separatorBuilder: (_, _) =>
-                                const SizedBox(width: 14),
+                                const SizedBox(width: 6),
                             itemBuilder: (context, idx) {
-                              final fav = favorites[idx];
+                              final src = pills[idx];
+                              final active = ctrl.sourceFilter == src;
                               return GestureDetector(
-                                onTap: () => ctrl.callContact(fav),
-                                onLongPress: () =>
-                                    _openMobileDetail(context, fav),
-                                child: SizedBox(
-                                  width: 62,
-                                  child: Column(
-                                    children: [
-                                      ContactAvatar(
-                                        contact: fav,
-                                        radius: 26,
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        fav.displayName.split(' ').last,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: p.text,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
+                                onTap: () => ctrl.setSourceFilter(src),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 13,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: active ? p.blue : p.card,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: active ? p.blue : p.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    ContactSource.shortLabel(src),
+                                    style: TextStyle(
+                                      color: active ? Colors.white : p.text,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               );
                             },
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
 
-              // 100% Flat Virtualized SliverList (builds ONLY visible rows!)
-              if (view.entries.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyContactsView(
-                    hasDomain: ctrl.session.hasAnyDomain,
-                    onSignIn: () => showAccountSignInSheet(context, ctrl),
-                  ),
-                )
-              else
-                SliverPadding(
-                  key: _listSliverKey,
-                  padding: const EdgeInsets.fromLTRB(16, _listTopPadding, 28, 24),
-                  sliver: SliverList.builder(
-                    itemCount: view.entries.length,
-                    addAutomaticKeepAlives: false,
-                    addRepaintBoundaries: true,
-                    itemBuilder: (context, index) {
-                      final entry = view.entries[index];
-                      return switch (entry) {
-                        ContactSectionHeaderEntry(:final letter) => SizedBox(
-                            height: headerHeight,
-                            child: Align(
-                              alignment: Alignment.bottomLeft,
-                              child: Padding(
+                    // Domain Sign-in Banner
+                    if (showBanner)
+                      SliverToBoxAdapter(
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: p.card,
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Chưa kết nối danh bạ cơ quan',
+                                      style: TextStyle(
+                                        color: p.text,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Đăng nhập Microsoft 365 / Google có 2FA',
+                                      style: TextStyle(
+                                        color: p.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              CupertinoButton.filled(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                                minimumSize: const Size(0, 32),
+                                onPressed: () =>
+                                    showAccountSignInSheet(context, ctrl),
+                                child: const Text(
+                                  'Đăng nhập',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                    // VIP / Pinned Favorites Quick-Call Strip
+                    if (showFavorites)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 0, 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
                                 padding: const EdgeInsets.only(
-                                  left: 8,
-                                  bottom: 5,
+                                  left: 4,
+                                  bottom: 8,
                                 ),
                                 child: Text(
-                                  letter,
+                                  'GHIM · CHẠM GỌI NGAY',
                                   style: TextStyle(
-                                    height: ContactController.textLineHeight,
                                     color: p.muted,
-                                    fontSize: 13,
+                                    fontSize: 11,
                                     fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        ContactRowEntry(
-                          :final contact,
-                          :final isFirstInGroup,
-                          :final isLastInGroup,
-                        ) =>
-                          _MobileFlatContactRow(
-                            contact: contact,
-                            isFavorite: ctrl.isFavorite(contact.id),
-                            isFirstInGroup: isFirstInGroup,
-                            isLastInGroup: isLastInGroup,
-                            onTap: () => _openMobileDetail(context, contact),
-                          ),
-                      };
-                    },
-                  ),
-                ),
-            ],
-          ),
-
-          // Apple A-Z Alphabet Index Scrubber (O(1) instant jump)
-          if (view.letters.length > 1)
-            Positioned(
-              right: 2,
-              top: 150,
-              bottom: 16,
-              child: Center(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) {
-                    final idx = (details.localPosition.dy / 16)
-                        .floor()
-                        .clamp(0, view.letters.length - 1);
-                    _jumpToLetter(view.letters[idx], view);
-                  },
-                  onVerticalDragEnd: (_) =>
-                      setState(() => _activeIndexLetter = null),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: view.letters.map((l) {
-                      final active = _activeIndexLetter == l;
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _jumpToLetter(l, view),
-                        child: SizedBox(
-                          height: 16,
-                          width: 20,
-                          child: Center(
-                            child: Text(
-                              l,
-                              style: TextStyle(
-                                color: active ? p.text : p.blue,
-                                fontSize: active ? 12 : 10,
-                                fontWeight: FontWeight.w700,
+                              SizedBox(
+                                height: math.max(
+                                  82.0,
+                                  scaler.scale(11) * 1.5 + 66,
+                                ),
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  physics: const BouncingScrollPhysics(),
+                                  padding: const EdgeInsets.only(right: 16),
+                                  itemCount: favorites.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 14),
+                                  itemBuilder: (context, idx) {
+                                    final fav = favorites[idx];
+                                    return GestureDetector(
+                                      onTap: () => ctrl.callContact(fav),
+                                      onLongPress: () =>
+                                          _openMobileDetail(context, fav),
+                                      child: SizedBox(
+                                        width: 62,
+                                        child: Column(
+                                          children: [
+                                            ContactAvatar(
+                                              contact: fav,
+                                              radius: 26,
+                                            ),
+                                            const SizedBox(height: 5),
+                                            Text(
+                                              fav.displayName.split(' ').last,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: p.text,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
-                      );
-                    }).toList(),
-                  ),
+                      ),
+
+                    // 100% Flat Virtualized SliverList (builds ONLY visible rows!)
+                    if (view.entries.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: _EmptyContactsView(
+                          hasDomain: ctrl.session.hasAnyDomain,
+                          onSignIn: () => showAccountSignInSheet(context, ctrl),
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        key: _listSliverKey,
+                        padding: const EdgeInsets.fromLTRB(
+                          16,
+                          _listTopPadding,
+                          28,
+                          24,
+                        ),
+                        sliver: SliverList.builder(
+                          itemCount: view.entries.length,
+                          addAutomaticKeepAlives: false,
+                          addRepaintBoundaries: true,
+                          itemBuilder: (context, index) {
+                            final entry = view.entries[index];
+                            return switch (entry) {
+                              ContactSectionHeaderEntry(:final letter) =>
+                                SizedBox(
+                                  height: headerHeight,
+                                  child: Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 8,
+                                        bottom: 5,
+                                      ),
+                                      child: Text(
+                                        letter,
+                                        style: TextStyle(
+                                          height:
+                                              ContactController.textLineHeight,
+                                          color: p.muted,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ContactRowEntry(
+                                :final contact,
+                                :final isFirstInGroup,
+                                :final isLastInGroup,
+                              ) =>
+                                _MobileFlatContactRow(
+                                  contact: contact,
+                                  isFavorite: ctrl.isFavorite(contact.id),
+                                  isFirstInGroup: isFirstInGroup,
+                                  isLastInGroup: isLastInGroup,
+                                  onTap: () =>
+                                      _openMobileDetail(context, contact),
+                                ),
+                            };
+                          },
+                        ),
+                      ),
+                  ],
                 ),
-              ),
+
+                // Apple A-Z Alphabet Index Scrubber (O(1) instant jump)
+                if (!keyboardOpen && view.letters.length > 1)
+                  Positioned(
+                    right: 2,
+                    top: 150,
+                    bottom: 16,
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onVerticalDragUpdate: (details) {
+                            final idx = (details.localPosition.dy / 16)
+                                .floor()
+                                .clamp(0, view.letters.length - 1);
+                            _jumpToLetter(view.letters[idx], view);
+                          },
+                          onVerticalDragEnd: (_) =>
+                              setState(() => _activeIndexLetter = null),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: view.letters.map((l) {
+                              final active = _activeIndexLetter == l;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _jumpToLetter(l, view),
+                                child: SizedBox(
+                                  height: 16,
+                                  width: 20,
+                                  child: Center(
+                                    child: Text(
+                                      l,
+                                      style: TextStyle(
+                                        color: active ? p.text : p.blue,
+                                        fontSize: active ? 12 : 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
+          ),
+          searchBar,
         ],
       ),
 
       // Crisp Opaque Cupertino Tab Bar (zero GPU blur lag!)
-      bottomNavigationBar: CupertinoTabBar(
-        currentIndex: _mobileTabIndex,
-        backgroundColor: p.card,
-        activeColor: p.blue,
-        inactiveColor: p.muted,
-        border: Border(top: BorderSide(color: p.border, width: 0.5)),
-        onTap: (index) {
-          HapticFeedback.selectionClick();
-          if (index == 2) {
-            showAccountSignInSheet(context, ctrl);
-          } else {
-            setState(() => _mobileTabIndex = index);
-          }
-        },
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(CupertinoIcons.person_2_fill),
-            label: 'Tất cả',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(CupertinoIcons.building_2_fill),
-            label: 'Cơ quan',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(CupertinoIcons.person_crop_circle),
-            label: 'Tài khoản',
-          ),
-        ],
-      ),
+      bottomNavigationBar: keyboardOpen
+          ? null
+          : CupertinoTabBar(
+              currentIndex: _mobileTabIndex,
+              backgroundColor: p.card,
+              activeColor: p.blue,
+              inactiveColor: p.muted,
+              border: Border(top: BorderSide(color: p.border, width: 0.5)),
+              onTap: (index) {
+                HapticFeedback.selectionClick();
+                if (index == 2) {
+                  _dial();
+                } else if (index == 3) {
+                  showAccountSignInSheet(context, ctrl);
+                } else {
+                  setState(() => _mobileTabIndex = index);
+                }
+              },
+              items: const [
+                BottomNavigationBarItem(
+                  icon: Icon(CupertinoIcons.person_2_fill),
+                  label: 'Tất cả',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(CupertinoIcons.building_2_fill),
+                  label: 'Cơ quan',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.dialpad),
+                  label: 'Bàn phím',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(CupertinoIcons.person_crop_circle),
+                  label: 'Tài khoản',
+                ),
+              ],
+            ),
     );
   }
 
@@ -1055,10 +1189,7 @@ class _SidebarItem extends StatelessWidget {
 }
 
 class _EmptyContactsView extends StatelessWidget {
-  const _EmptyContactsView({
-    required this.hasDomain,
-    required this.onSignIn,
-  });
+  const _EmptyContactsView({required this.hasDomain, required this.onSignIn});
 
   final bool hasDomain;
   final VoidCallback onSignIn;

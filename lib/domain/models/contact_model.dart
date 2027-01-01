@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 class ContactSource {
@@ -56,6 +57,7 @@ class ContactSource {
 class AppContact {
   final String id;
   final String displayName;
+
   /// All numbers, mobile first.
   final List<String> phones;
   final List<String> emails;
@@ -67,6 +69,12 @@ class AppContact {
   final String? photoUrl;
   final List<String> sources;
   final String? notes;
+  final List<String> profiles;
+  static final _profileUrl = RegExp(
+    r'^https://(?:m\.me/[A-Za-z0-9_.-]+|line\.me/ti/p/[A-Za-z0-9_@.~%-]+)$',
+  );
+  static List<String> knownProfiles(Iterable<String> urls) =>
+      urls.where(_profileUrl.hasMatch).toSet().toList();
   final DateTime updatedAt;
 
   // Precomputed immutable fields for O(1) rendering and sub-millisecond search
@@ -74,9 +82,28 @@ class AppContact {
     '$displayName ${phones.join(' ')} ${emails.join(' ')} ${department ?? ''} ${jobTitle ?? ''}',
   );
   late final String acronym = _computeAcronym(displayName);
+  static String t9(String value) {
+    const keys = '22233344455566677778889999';
+    final result = StringBuffer();
+    for (final ch in removeVietnameseDiacritics(value).codeUnits) {
+      if (ch >= 97 && ch <= 122) result.write(keys[ch - 97]);
+    }
+    return result.toString();
+  }
+
+  late final String nameKeys = t9(displayName);
+  late final String initialKeys = t9(acronym);
+  late final List<String> dialKeys = phones
+      .map(phoneKey)
+      .toList(growable: false);
+  late final List<String> localDialKeys = dialKeys
+      .map((n) => n.startsWith('84') ? '0${n.substring(2)}' : n)
+      .toList(growable: false);
+
   /// Digits of every number, space separated so a query cannot span two.
-  late final String phoneDigits =
-      phones.map((n) => n.replaceAll(RegExp(r'[^\d]'), '')).join(' ');
+  late final String phoneDigits = phones
+      .map((n) => n.replaceAll(RegExp(r'[^\d]'), ''))
+      .join(' ');
   late final String initials = _computeInitials(displayName);
   late final Color avatarColor = _computeAvatarColor(displayName);
   late final LinearGradient avatarGradient = _computeGradient(avatarColor);
@@ -104,9 +131,10 @@ class AppContact {
     this.photoUrl,
     required this.sources,
     this.notes,
+    this.profiles = const [],
     required this.updatedAt,
-  })  : phones = sortPhones([?phoneNumber, ...phones]),
-        emails = uniqueEmails([?email, ...emails]);
+  }) : phones = sortPhones([?phoneNumber, ...phones]),
+       emails = uniqueEmails([?email, ...emails]);
 
   /// Canonical form for comparing numbers: +84 / 84 / 0 are the same.
   static String phoneKey(String raw) {
@@ -145,7 +173,19 @@ class AppContact {
     ]);
   }
 
-  /// Zero-allocation matcher against precomputed ASCII keys (< 0.5ms for 2,000+ contacts).
+  /// Resolve lazy fields during merging, before the first search on the UI thread.
+  void prepareForList() {
+    nameKeys;
+    initialKeys;
+    dialKeys;
+    localDialKeys;
+    _normalizedHaystack;
+    acronym;
+    phoneDigits;
+    groupLetter;
+    subtitle;
+  }
+
   bool matchesNormalizedQuery(String normalizedQuery, String queryDigits) {
     if (normalizedQuery.isEmpty) return true;
     if (_normalizedHaystack.contains(normalizedQuery)) return true;
@@ -210,10 +250,12 @@ class AppContact {
 
   static LinearGradient _computeGradient(Color base) {
     final hsl = HSLColor.fromColor(base);
-    final lighter =
-        hsl.withLightness((hsl.lightness + 0.12).clamp(0.0, 1.0)).toColor();
-    final darker =
-        hsl.withLightness((hsl.lightness - 0.08).clamp(0.0, 1.0)).toColor();
+    final lighter = hsl
+        .withLightness((hsl.lightness + 0.12).clamp(0.0, 1.0))
+        .toColor();
+    final darker = hsl
+        .withLightness((hsl.lightness - 0.08).clamp(0.0, 1.0))
+        .toColor();
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
@@ -257,6 +299,7 @@ class AppContact {
     String? photoUrl,
     List<String>? sources,
     String? notes,
+    List<String>? profiles,
     DateTime? updatedAt,
   }) {
     return AppContact(
@@ -272,6 +315,7 @@ class AppContact {
       photoUrl: photoUrl ?? this.photoUrl,
       sources: sources ?? this.sources,
       notes: notes ?? this.notes,
+      profiles: profiles ?? this.profiles,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -291,6 +335,7 @@ class AppContact {
       'photo_url': photoUrl,
       'sources_json': jsonEncode(sources),
       'notes': notes,
+      if (profiles.isNotEmpty) 'profiles_json': jsonEncode(profiles),
       'updated_at': updatedAt.millisecondsSinceEpoch,
     };
   }
@@ -311,15 +356,20 @@ class AppContact {
       photoUrl: map['photo_url'] as String?,
       sources: decoded,
       notes: map['notes'] as String?,
+      profiles: map['profiles_json'] == null
+          ? const []
+          : knownProfiles(
+              (jsonDecode(map['profiles_json'] as String) as List)
+                  .cast<String>(),
+            ),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(
         (map['updated_at'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
       ),
     );
   }
 
-  static List<String> _decodeList(Object? raw) => raw is String
-      ? (jsonDecode(raw) as List).cast<String>()
-      : const [];
+  static List<String> _decodeList(Object? raw) =>
+      raw is String ? (jsonDecode(raw) as List).cast<String>() : const [];
 
   static String removeVietnameseDiacritics(String input) {
     const withDia =

@@ -168,7 +168,8 @@ class OAuthService {
       customTokenEndpoint: prefs.getString(_kCustomTokenUrl) ?? '',
       customContactsApiUrl: prefs.getString(_kCustomApiUrl) ?? '',
       customClientId: prefs.getString(_kCustomClientId) ?? '',
-      customScopes: prefs.getString(_kCustomScopes) ??
+      customScopes:
+          prefs.getString(_kCustomScopes) ??
           'openid profile email offline_access',
     );
   }
@@ -262,7 +263,9 @@ class OAuthService {
 
     // Native Android Account Picker flow (identical to Google Contacts!)
     // google_sign_in v7 REQUIRES a serverClientId (Web Client ID) on Android.
-    if (!kIsWeb && Platform.isAndroid && AppOAuthDefaults.hasGoogleServerClientId) {
+    if (!kIsWeb &&
+        Platform.isAndroid &&
+        AppOAuthDefaults.hasGoogleServerClientId) {
       try {
         await _ensureGoogleNativeInitialized();
         final account = await GoogleSignIn.instance.authenticate(
@@ -323,7 +326,9 @@ class OAuthService {
   /// Refreshes Google access token silently using Native GoogleSignIn on Android
   /// or stored refresh_token on Desktop.
   Future<String?> refreshGoogleTokenIfNeeded() async {
-    if (!kIsWeb && Platform.isAndroid && AppOAuthDefaults.hasGoogleServerClientId) {
+    if (!kIsWeb &&
+        Platform.isAndroid &&
+        AppOAuthDefaults.hasGoogleServerClientId) {
       try {
         await _ensureGoogleNativeInitialized();
         final auth = await GoogleSignIn.instance.authorizationClient
@@ -415,7 +420,8 @@ class OAuthService {
       'https://graph.microsoft.com/v1.0/me',
       options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
     );
-    final email = (meResp.data['mail'] as String?) ??
+    final email =
+        (meResp.data['mail'] as String?) ??
         (meResp.data['userPrincipalName'] as String?) ??
         (effectiveHint.isNotEmpty ? effectiveHint : 'Microsoft 365');
 
@@ -545,6 +551,99 @@ class OAuthService {
     }
   }
 
+  /// Request contact creation separately. Never replace the signed-in read
+  /// session with credentials returned by an account picker.
+  Future<String> createPersonalContact({
+    required bool google,
+    required String expected,
+    required String name,
+    required String phone,
+    required String email,
+  }) async {
+    final config = await loadConfig();
+    const scope = 'https://www.googleapis.com/auth/contacts';
+    final tenant = config.microsoftTenantId.trim().isEmpty
+        ? 'common'
+        : config.microsoftTenantId.trim();
+    final issuer = 'https://login.microsoftonline.com/$tenant/oauth2/v2.0';
+    final String token;
+    if (google &&
+        Platform.isAndroid &&
+        AppOAuthDefaults.hasGoogleServerClientId) {
+      await _ensureGoogleNativeInitialized();
+      final account = await GoogleSignIn.instance.authenticate(
+        scopeHint: const [scope],
+      );
+      if (account.email.toLowerCase() != expected.toLowerCase()) {
+        throw StateError('account');
+      }
+      token = (await account.authorizationClient.authorizeScopes(const [scope]))
+          .accessToken;
+    } else {
+      final result = await _performLoopbackPkce(
+        authorizationEndpoint: google
+            ? 'https://accounts.google.com/o/oauth2/v2/auth'
+            : '$issuer/authorize',
+        tokenEndpoint: google
+            ? 'https://oauth2.googleapis.com/token'
+            : '$issuer/token',
+        clientId: google ? config.googleClientId : config.microsoftClientId,
+        clientSecret: google ? config.googleClientSecret : '',
+        scopes: google
+            ? const ['openid', 'email', scope]
+            : const ['User.Read', 'Contacts.ReadWrite'],
+        useLocalhostHost: !google,
+        loginHint: expected,
+      );
+      token = result['access_token'] as String;
+    }
+    final options = Options(
+      headers: {'Authorization': 'Bearer $token'},
+      followRedirects: false,
+    );
+    final me = (await _dio.get(
+      google
+          ? 'https://www.googleapis.com/oauth2/v3/userinfo'
+          : 'https://graph.microsoft.com/v1.0/me',
+      options: options,
+    )).data;
+    final actual = google
+        ? me['email']
+        : (me['mail'] ?? me['userPrincipalName']);
+    if (actual is! String || actual.toLowerCase() != expected.toLowerCase()) {
+      throw StateError('account');
+    }
+    final response = await _dio.post(
+      google
+          ? 'https://people.googleapis.com/v1/people:createContact'
+          : 'https://graph.microsoft.com/v1.0/me/contacts',
+      options: options,
+      data: google
+          ? {
+              'names': [
+                {'givenName': name},
+              ],
+              'phoneNumbers': [
+                {'value': phone, 'type': 'mobile'},
+              ],
+              if (email.isNotEmpty)
+                'emailAddresses': [
+                  {'value': email},
+                ],
+            }
+          : {
+              'givenName': name,
+              'displayName': name,
+              'mobilePhone': phone,
+              if (email.isNotEmpty)
+                'emailAddresses': [
+                  {'address': email, 'name': name},
+                ],
+            },
+    );
+    return response.data[google ? 'resourceName' : 'id'] as String;
+  }
+
   Future<DomainSession> signOutGoogle() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kGoogleEmail);
@@ -618,9 +717,8 @@ class OAuthService {
       params['login_hint'] = loginHint.trim();
     }
 
-    final authUri = Uri.parse(authorizationEndpoint).replace(
-      queryParameters: params,
-    );
+    final authUri = Uri.parse(authorizationEndpoint)
+        .replace(queryParameters: params);
 
     final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     final launchMode = isMobile

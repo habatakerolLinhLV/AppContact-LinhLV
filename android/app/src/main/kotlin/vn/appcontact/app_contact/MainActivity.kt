@@ -238,8 +238,9 @@ class MainActivity : FlutterActivity() {
                 ContactsContract.Data.DATA4,
                 ContactsContract.Data.DATA5
             ),
-            "${ContactsContract.Data.MIMETYPE} IN (?,?,?)",
+            "${ContactsContract.Data.MIMETYPE} IN (?,?,?,?)",
             arrayOf(
+                ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
                 Phone.CONTENT_ITEM_TYPE,
                 Email.CONTENT_ITEM_TYPE,
                 Organization.CONTENT_ITEM_TYPE
@@ -255,6 +256,8 @@ class MainActivity : FlutterActivity() {
                 val m = byRaw[c.getLong(iRaw)] ?: continue
                 val d1 = c.getString(iD1)
                 when (c.getString(iMime)) {
+                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE ->
+                        if (d1 != null && (d1.startsWith("https://m.me/") || d1.startsWith("https://line.me/ti/p/"))) addValue(m, "profiles", d1)
                     Phone.CONTENT_ITEM_TYPE ->
                         if (!d1.isNullOrBlank()) addValue(m, "phones", d1)
                     Email.CONTENT_ITEM_TYPE ->

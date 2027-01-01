@@ -68,11 +68,9 @@ class FlatContactView {
 }
 
 class ContactController extends ChangeNotifier {
-  ContactController({
-    ContactRepository? repository,
-    OAuthService? authService,
-  })  : _repo = repository ?? ContactRepository(),
-        _auth = authService ?? OAuthService.instance;
+  ContactController({ContactRepository? repository, OAuthService? authService})
+    : _repo = repository ?? ContactRepository(),
+      _auth = authService ?? OAuthService.instance;
 
   final ContactRepository _repo;
   final OAuthService _auth;
@@ -86,14 +84,15 @@ class ContactController extends ChangeNotifier {
   static double headerHeightFor(TextScaler s) =>
       math.max(32.0, (s.scale(13) * textLineHeight + 10).ceilToDouble());
   static double rowHeightFor(TextScaler s) => math.max(
-        60.0,
-        ((s.scale(15) + s.scale(12)) * textLineHeight + 18).ceilToDouble(),
-      );
+    60.0,
+    ((s.scale(15) + s.scale(12)) * textLineHeight + 18).ceilToDouble(),
+  );
 
   /// Separate from [notifyListeners] so the app root only rebuilds on theme
   /// changes, not on every search keystroke.
-  final ValueNotifier<ThemeMode> themeModeListenable =
-      ValueNotifier(ThemeMode.system);
+  final ValueNotifier<ThemeMode> themeModeListenable = ValueNotifier(
+    ThemeMode.system,
+  );
   ThemeMode get themeMode => themeModeListenable.value;
   set themeMode(ThemeMode mode) => themeModeListenable.value = mode;
   DomainSession session = const DomainSession();
@@ -105,12 +104,31 @@ class ContactController extends ChangeNotifier {
   Map<String, int> _sourceCounts = {};
   Map<String, int> _deptCounts = {};
 
+  List<AppContact>? _favorites;
+  List<AppContact>? _previousAll;
+  List<AppContact>? _previousDomain;
+  List<String> _groupOrder = const [];
+  static final _nonDigits = RegExp(r'[^\d]');
+
   FlatContactView? _cachedAllView;
   FlatContactView? _cachedDomainView;
 
   bool isLoading = false;
   bool _resyncQueued = false;
-  bool _syncing = false;
+  Future<void> _workTail = Future<void>.value();
+  Future<void>? _scheduledSync;
+  bool _disposed = false;
+  String? syncWarning;
+
+  Future<T> _enqueue<T>(Future<T> Function() job) {
+    final work = _workTail.then((_) {
+      if (_disposed) throw StateError('Controller disposed');
+      return job();
+    });
+    _workTail = work.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return work;
+  }
+
   String? statusMessage;
 
   /// System accounts on the phone (Google / Exchange / Office 365 / Outlook).
@@ -153,7 +171,9 @@ class ContactController extends ChangeNotifier {
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
 
-    _setContacts(await _repo.getCachedContacts());
+    final cached = await _repo.pruneInactive(session);
+    if (_disposed) return;
+    _setContacts(cached);
     notifyListeners();
 
     // Auto-reload whenever Android finishes syncing an account's contacts.
@@ -165,11 +185,7 @@ class ContactController extends ChangeNotifier {
   /// Directly replaces contacts (also useful for benchmarking & tests).
   void setContactsForTest(List<AppContact> contacts) {
     for (final c in contacts) {
-      c.matchesNormalizedQuery('', '');
-      c.acronym;
-      c.phoneDigits;
-      c.groupLetter;
-      c.subtitle;
+      c.prepareForList();
     }
     _setContacts(contacts);
     notifyListeners();
@@ -177,6 +193,8 @@ class ContactController extends ChangeNotifier {
 
   void _setContacts(List<AppContact> contacts) {
     _allContacts = contacts;
+    _favorites = null;
+    final letters = <String>{};
     if (_allContacts.isNotEmpty &&
         !_allContacts.any((c) => c.id == selectedContactId)) {
       selectedContactId = _allContacts.first.id;
@@ -187,6 +205,7 @@ class ContactController extends ChangeNotifier {
     final dCounts = <String, int>{};
 
     for (final c in _allContacts) {
+      letters.add(c.groupLetter);
       for (final s in c.sources) {
         sCounts[s] = (sCounts[s] ?? 0) + 1;
       }
@@ -197,6 +216,7 @@ class ContactController extends ChangeNotifier {
       }
     }
 
+    _groupOrder = letters.toList()..sort();
     _cachedDepartments = deptSet.toList()..sort();
     _sourceCounts = sCounts;
     _deptCounts = dCounts;
@@ -204,23 +224,30 @@ class ContactController extends ChangeNotifier {
   }
 
   void _invalidateFilteredViews() {
+    _previousAll = null;
+    _previousDomain = null;
     _cachedAllView = null;
     _cachedDomainView = null;
   }
 
   FlatContactView _buildFlatView({required bool domainOnly}) {
     final normQ = AppContact.removeVietnameseDiacritics(searchQuery.trim());
-    final digitsQ = normQ.replaceAll(RegExp(r'[^\d]'), '');
+    final digitsQ = normQ.replaceAll(_nonDigits, '');
 
+    final candidates = domainOnly ? _previousDomain : _previousAll;
+    final grouped = <String, List<AppContact>>{};
     final filtered = <AppContact>[];
-    for (final c in _allContacts) {
+    for (final c in candidates ?? _allContacts) {
       if (domainOnly && !c.isDomainContact) continue;
       if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) continue;
-      if (departmentFilter != null && c.department != departmentFilter) continue;
+      if (departmentFilter != null && c.department != departmentFilter) {
+        continue;
+      }
       if (normQ.isNotEmpty && !c.matchesNormalizedQuery(normQ, digitsQ)) {
         continue;
       }
       filtered.add(c);
+      (grouped[c.groupLetter] ??= <AppContact>[]).add(c);
     }
 
     if (filtered.isEmpty) return FlatContactView.empty;
@@ -230,14 +257,9 @@ class ContactController extends ChangeNotifier {
     final letterPositions = <String, ({int headers, int rows})>{};
     var rows = 0;
 
-    final grouped = <String, List<AppContact>>{};
-    for (final c in filtered) {
-      grouped.putIfAbsent(c.groupLetter, () => []).add(c);
-    }
-    final sortedLetters = grouped.keys.toList()..sort();
-
-    for (final letter in sortedLetters) {
-      final group = grouped[letter]!;
+    for (final letter in _groupOrder) {
+      final group = grouped[letter];
+      if (group == null) continue;
       letters.add(letter);
       letterPositions[letter] = (headers: letters.length - 1, rows: rows);
       entries.add(ContactSectionHeaderEntry(letter));
@@ -264,9 +286,13 @@ class ContactController extends ChangeNotifier {
 
   FlatContactView flatView({bool domainOnly = false}) {
     if (domainOnly) {
-      return _cachedDomainView ??= _buildFlatView(domainOnly: true);
+      final view = _cachedDomainView ??= _buildFlatView(domainOnly: true);
+      _previousDomain = null;
+      return view;
     }
-    return _cachedAllView ??= _buildFlatView(domainOnly: false);
+    final view = _cachedAllView ??= _buildFlatView(domainOnly: false);
+    _previousAll = null;
+    return view;
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -284,7 +310,9 @@ class ContactController extends ChangeNotifier {
   bool isFavorite(String id) => _favoriteIds.contains(id);
 
   List<AppContact> get favoriteContacts =>
-      _allContacts.where((c) => _favoriteIds.contains(c.id)).toList();
+      _favorites ??= List<AppContact>.unmodifiable(
+        _allContacts.where((c) => _favoriteIds.contains(c.id)),
+      );
 
   Future<void> toggleFavorite(String id) async {
     HapticFeedback.lightImpact();
@@ -293,6 +321,7 @@ class ContactController extends ChangeNotifier {
     } else {
       _favoriteIds.add(id);
     }
+    _favorites = null;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_kFavoriteIds, _favoriteIds.toList());
@@ -338,10 +367,76 @@ class ContactController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> createContact(
+    String source,
+    String account,
+    String name,
+    String phone,
+    String email,
+  ) => _enqueue(() async {
+    final google = source == 'google';
+    final local = source == 'local';
+    if (!local) {
+      if (google
+          ? session.googleDemoMode || session.googleEmail != account
+          : source != 'microsoft' ||
+                session.microsoftDemoMode ||
+                session.microsoftEmail != account) {
+        throw StateError('account');
+      }
+    }
+    final raw = local
+        ? DateTime.now().microsecondsSinceEpoch.toString()
+        : await _auth.createPersonalContact(
+            google: google,
+            expected: account,
+            name: name,
+            phone: phone,
+            email: email,
+          );
+    final contact = AppContact(
+      id: local
+          ? 'local_$raw'
+          : google
+          ? '${ContactSource.googlePersonal}_$raw'
+          : 'ms_contact_$raw',
+      displayName: name,
+      phoneNumber: phone,
+      email: email.isEmpty ? null : email,
+      sources: [
+        local
+            ? ContactSource.device
+            : google
+            ? ContactSource.googlePersonal
+            : ContactSource.microsoft365,
+      ],
+      updatedAt: DateTime.now(),
+    );
+    try {
+      _setContacts(await _repo.rememberCreated(session, source, contact));
+      if (!_disposed) notifyListeners();
+      return true;
+    } catch (_) {
+      if (local) rethrow;
+      return false; // Provider already accepted the write. Do not retry POST.
+    }
+  });
+
   void setSearchQuery(String query) {
     if (searchQuery == query) return;
+    final before = AppContact.removeVietnameseDiacritics(searchQuery.trim());
+    final after = AppContact.removeVietnameseDiacritics(query.trim());
     searchQuery = query;
-    _invalidateFilteredViews();
+    // At three digits a match can span phone separators for the first time.
+    final narrow =
+        before.isNotEmpty &&
+        after.startsWith(before) &&
+        (before.replaceAll(_nonDigits, '').length >= 3 ||
+            after.replaceAll(_nonDigits, '').length < 3);
+    _previousAll = narrow ? _cachedAllView?.contacts : null;
+    _previousDomain = narrow ? _cachedDomainView?.contacts : null;
+    _cachedAllView = null;
+    _cachedDomainView = null;
     notifyListeners();
   }
 
@@ -351,41 +446,94 @@ class ContactController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> syncNow({bool silent = false}) async {
-    if (_syncing) {
+  Future<void> syncNow({bool silent = false}) {
+    if (_disposed) return Future<void>.value();
+    final active = _scheduledSync;
+    if (active != null) {
       _resyncQueued = true;
-      return;
+      return active;
     }
-    _syncing = true;
+    final next =
+        _enqueue(() async {
+          await _performSync(silent: silent);
+          if (_resyncQueued && !_disposed) {
+            _resyncQueued = false;
+            await _performSync(silent: true);
+          }
+        }).whenComplete(() {
+          _scheduledSync = null;
+          if (_resyncQueued && !_disposed) {
+            _resyncQueued = false;
+            // A notification may have arrived during the coalesced second run.
+            syncNow(silent: true);
+          }
+        });
+    _scheduledSync = next;
+    return next;
+  }
+
+  Future<void> _performSync({required bool silent}) async {
+    if (_disposed) return;
     isLoading = true;
     if (!silent) statusMessage = null;
     notifyListeners();
-
     try {
-      final synced = await _repo.syncAll(session);
-      _setContacts(synced);
-      lastSyncedAt = DateTime.now();
+      final result = await _repo.syncAll(session);
+      if (_disposed) return;
+      _setContacts(result.contacts);
+      final failed = result.failedSources;
+      syncWarning = failed.isEmpty
+          ? null
+          : 'Chưa cập nhật: ${failed.join(", ")}. Giữ dữ liệu cũ nếu có.';
+      if (failed.isEmpty) lastSyncedAt = DateTime.now();
       if (!silent) {
-        statusMessage = 'Đã đồng bộ ${_allContacts.length} liên hệ';
+        statusMessage =
+            syncWarning ?? 'Đã đồng bộ ${_allContacts.length} liên hệ';
       }
-    } catch (e) {
-      statusMessage = 'Lỗi đồng bộ: $e';
+    } catch (_) {
+      if (!_disposed) {
+        syncWarning =
+            'Chưa đồng bộ được. Danh bạ đang hiển thị chưa được cập nhật.';
+        statusMessage = syncWarning;
+      }
     } finally {
-      await refreshDeviceAccounts(notify: false);
-      _syncing = false;
+      if (!_disposed) {
+        try {
+          await refreshDeviceAccounts(notify: false);
+        } catch (_) {
+          // Do not turn a device status lookup into a contact sync failure.
+        }
+      }
       isLoading = false;
-      notifyListeners();
-    }
-    if (_resyncQueued) {
-      _resyncQueued = false;
-      await syncNow(silent: true);
+      if (!_disposed) notifyListeners();
     }
   }
+
+  Future<void> _applyAccountChange(
+    Future<DomainSession> Function() authenticate,
+  ) => _enqueue(() async {
+    final previous = session;
+    session = await authenticate();
+    try {
+      final retained = await _repo.pruneInactive(session, previous: previous);
+      if (_disposed) return;
+      _setContacts(retained);
+    } catch (_) {
+      if (!_disposed) {
+        _setContacts([]);
+        syncWarning = 'Không đọc được dữ liệu sau khi đổi tài khoản. Hãy mở lại ứng dụng.';
+        notifyListeners();
+      }
+      rethrow;
+    }
+    notifyListeners();
+    await _performSync(silent: true);
+  });
 
   Future<void> refreshDeviceAccounts({bool notify = true}) async {
     if (!AndroidAccountsBridge.isSupported) return;
     deviceAccounts = await _bridge.getAccounts();
-    if (notify) notifyListeners();
+    if (notify && !_disposed) notifyListeners();
   }
 
   /// When the user comes back from the system "Add account" screen or Outlook,
@@ -432,7 +580,9 @@ class ContactController extends ChangeNotifier {
       return 'Đã kết nối Google: ${_describeAccounts(accs)}. Danh bạ tự cập nhật khi đồng bộ xong.';
     }
 
-    await _bridge.openAddAccount(const [AndroidAccountsBridge.googleAccountType]);
+    await _bridge.openAddAccount(const [
+      AndroidAccountsBridge.googleAccountType,
+    ]);
     _resyncOnResume();
     return 'Đăng nhập Google (mật khẩu + 2FA) trên màn hình hệ thống. Quay lại AppContact, danh bạ sẽ tự tải.';
   }
@@ -460,7 +610,9 @@ class ContactController extends ChangeNotifier {
       return 'Đã kết nối Microsoft 365: ${_describeAccounts(accs)}. Danh bạ tự cập nhật khi đồng bộ xong.';
     }
 
-    if (await _bridge.isPackageInstalled(AndroidAccountsBridge.outlookPackage)) {
+    if (await _bridge.isPackageInstalled(
+      AndroidAccountsBridge.outlookPackage,
+    )) {
       await _bridge.launchPackage(AndroidAccountsBridge.outlookPackage);
       _resyncOnResume();
       return 'Đã mở Outlook: đăng nhập email cơ quan (mật khẩu + 2FA), rồi vào Cài đặt → chọn tài khoản → bật "Đồng bộ danh bạ". Quay lại AppContact, danh bạ sẽ tự tải.';
@@ -485,8 +637,9 @@ class ContactController extends ChangeNotifier {
 
   /// Re-sync all connected device accounts now.
   Future<String> resyncDeviceAccounts() async {
-    final accs =
-        deviceAccounts.where((a) => a.kind != AccountKind.other).toList();
+    final accs = deviceAccounts
+        .where((a) => a.kind != AccountKind.other)
+        .toList();
     await _bridge.requestSync(accs);
     await syncNow(silent: true);
     return 'Đang đồng bộ ${accs.length} tài khoản · ${_allContacts.length} liên hệ';
@@ -504,6 +657,7 @@ class ContactController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _resumeListener?.dispose();
     _bridge.setOnContactsChanged(null);
     themeModeListenable.dispose();
@@ -514,13 +668,14 @@ class ContactController extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
-      session = await _auth.signInGoogle(demo: demo, emailHint: emailHint);
-      await syncNow(silent: true);
+      await _applyAccountChange(
+        () => _auth.signInGoogle(demo: demo, emailHint: emailHint),
+      );
       final modeLabel = session.googleDemoMode ? ' (Chế độ Demo)' : '';
-      return 'Đã đăng nhập ${session.googleEmail}$modeLabel và tự động tải danh bạ!';
+      return 'Đã đăng nhập ${session.googleEmail}$modeLabel. ${syncWarning ?? 'Đã cập nhật danh bạ.'}';
     } finally {
       isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -528,42 +683,41 @@ class ContactController extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
-      session = await _auth.signInMicrosoft(demo: demo, emailHint: emailHint);
-      await syncNow(silent: true);
+      await _applyAccountChange(
+        () => _auth.signInMicrosoft(demo: demo, emailHint: emailHint),
+      );
       final modeLabel = session.microsoftDemoMode ? ' (Chế độ Demo)' : '';
-      return 'Đã đăng nhập ${session.microsoftEmail}$modeLabel và tự động tải danh bạ!';
+      return 'Đã đăng nhập ${session.microsoftEmail}$modeLabel. ${syncWarning ?? 'Đã cập nhật danh bạ.'}';
     } finally {
       isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> signOutGoogle() async {
-    session = await _auth.signOutGoogle();
-    await syncNow(silent: true);
+    await _applyAccountChange(_auth.signOutGoogle);
   }
 
   Future<void> signOutMicrosoft() async {
-    session = await _auth.signOutMicrosoft();
-    await syncNow(silent: true);
+    await _applyAccountChange(_auth.signOutMicrosoft);
   }
 
   Future<String> signInCustomDomain({String? emailHint}) async {
     isLoading = true;
     notifyListeners();
     try {
-      session = await _auth.signInCustomDomain(emailHint: emailHint);
-      await syncNow(silent: true);
-      return 'Đã đăng nhập ${session.customDomainEmail} (OIDC + 2FA) và tự động tải danh bạ!';
+      await _applyAccountChange(
+        () => _auth.signInCustomDomain(emailHint: emailHint),
+      );
+      return 'Đã đăng nhập ${session.customDomainEmail} (OIDC + 2FA). ${syncWarning ?? 'Đã cập nhật danh bạ.'}';
     } finally {
       isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> signOutCustomDomain() async {
-    session = await _auth.signOutCustomDomain();
-    await syncNow(silent: true);
+    await _applyAccountChange(_auth.signOutCustomDomain);
   }
 
   Future<int> importFromFile() async {

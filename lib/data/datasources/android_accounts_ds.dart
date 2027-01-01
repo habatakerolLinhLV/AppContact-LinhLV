@@ -130,6 +130,7 @@ class AndroidAccountsBridge {
         contacts.add(
           AppContact(
             id: 'sys_${m['rawId']}',
+            profiles:AppContact.knownProfiles(_cleanList(m['profiles'])),
             displayName: name,
             phones: phones,
             emails: emails,

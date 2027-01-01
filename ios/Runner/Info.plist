@@ -12,6 +12,12 @@
 	<string>AppContact cần quyền đọc danh bạ để hiển thị cùng danh bạ cơ quan (Google Workspace / Microsoft 365).</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>tg</string>
+		<string>sgnl</string>
+		<string>msteams</string>
+		<string>viber</string>
+		<string>fb-messenger</string>
+		<string>line</string>
 		<string>tel</string>
 		<string>sms</string>
 		<string>mailto</string>

@@ -6,6 +6,7 @@ import '../../core/theme/apple_theme.dart';
 import '../../core/utils/ott_launcher.dart';
 import '../../domain/models/contact_model.dart';
 import 'contact_avatar.dart';
+import 'contact_sharing.dart';
 import 'ott_icons.dart';
 
 class ContactDetailView extends StatelessWidget {
@@ -69,12 +70,18 @@ class ContactDetailView extends StatelessWidget {
     switch (choice) {
       case 'Gọi':
         await _tryLaunch(
-            context, () => OttLauncher.callPhone(number), 'ứng dụng gọi');
+          context,
+          () => OttLauncher.callPhone(number),
+          'ứng dụng gọi',
+        );
       case 'Zalo':
         await _tryLaunch(context, () => OttLauncher.openZalo(number), 'Zalo');
       case 'WhatsApp':
         await _tryLaunch(
-            context, () => OttLauncher.openWhatsApp(number), 'WhatsApp');
+          context,
+          () => OttLauncher.openWhatsApp(number),
+          'WhatsApp',
+        );
       default:
         _copy(context, number, 'SĐT');
     }
@@ -89,7 +96,9 @@ class ContactDetailView extends StatelessWidget {
     final hasPhone = phone != null && phone.isNotEmpty;
     final hasEmail = email != null && email.isNotEmpty;
 
-    final zaloColor = isDark ? const Color(0xFF4DA3FF) : const Color(0xFF0068FF);
+    final zaloColor = isDark
+        ? const Color(0xFF4DA3FF)
+        : const Color(0xFF0068FF);
     final waColor = isDark ? const Color(0xFF30D158) : const Color(0xFF15803D);
 
     return SingleChildScrollView(
@@ -99,11 +108,7 @@ class ContactDetailView extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
       child: Column(
         children: [
-          ContactAvatar(
-            contact: contact,
-            radius: 42,
-            enableHero: enableHero,
-          ),
+          ContactAvatar(contact: contact, radius: 42, enableHero: enableHero),
           const SizedBox(height: 12),
           Text(
             contact.displayName,
@@ -118,9 +123,10 @@ class ContactDetailView extends StatelessWidget {
           if (contact.jobTitle != null || contact.department != null) ...[
             const SizedBox(height: 4),
             Text(
-              [contact.jobTitle, contact.department]
-                  .where((e) => e != null && e.isNotEmpty)
-                  .join(' — '),
+              [
+                contact.jobTitle,
+                contact.department,
+              ].where((e) => e != null && e.isNotEmpty).join(' — '),
               textAlign: TextAlign.center,
               style: TextStyle(color: p.muted, fontSize: 13),
             ),
@@ -211,7 +217,8 @@ class ContactDetailView extends StatelessWidget {
                     valueColor: p.blue,
                     showTopDivider: i > 0,
                     trailingText: 'Tuỳ chọn',
-                    onTap: () => _showPhoneActions(context, number),
+                    onTap: () => _copy(context, number, 'SĐT'),
+                    onMore: () => _showPhoneActions(context, number),
                   ),
                 for (final (i, address) in contact.emails.indexed)
                   _InfoRow(
@@ -219,18 +226,21 @@ class ContactDetailView extends StatelessWidget {
                     value: address,
                     valueColor: p.blue,
                     showTopDivider: hasPhone || i > 0,
-                    onTap: () => _tryLaunch(
+                    onTap: () => _copy(context, address, 'email'),
+                    onMore: () => _tryLaunch(
                       context,
                       () => OttLauncher.sendEmail(address),
                       'ứng dụng Mail',
                     ),
                   ),
-                if (contact.department != null && contact.department!.isNotEmpty)
+                if (contact.department != null &&
+                    contact.department!.isNotEmpty)
                   _InfoRow(
                     label: 'phòng ban',
-                    value: [contact.jobTitle, contact.department]
-                        .where((e) => e != null && e.isNotEmpty)
-                        .join(' — '),
+                    value: [
+                      contact.jobTitle,
+                      contact.department,
+                    ].where((e) => e != null && e.isNotEmpty).join(' — '),
                     showTopDivider: hasPhone || hasEmail,
                   ),
                 if (contact.officeLocation != null &&
@@ -286,6 +296,22 @@ class ContactDetailView extends StatelessWidget {
                     ),
                   ),
                 ),
+                Divider(height: 1, color: p.border),
+                Material(
+                  color: Colors.transparent,
+                  child: ListTile(
+                    title: Text(
+                      'Chia sẻ',
+                      style: TextStyle(color: p.blue, fontSize: 14),
+                    ),
+                    trailing: Icon(
+                      CupertinoIcons.share,
+                      color: p.blue,
+                      size: 18,
+                    ),
+                    onTap: () => shareContact(context, contact),
+                  ),
+                ),
                 if (onToggleFavorite != null) ...[
                   Divider(height: 1, color: p.border),
                   InkWell(
@@ -324,6 +350,7 @@ class ContactDetailView extends StatelessWidget {
               ],
             ),
           ),
+          ConnectedApps(contact),
         ],
       ),
     );
@@ -389,6 +416,7 @@ class _InfoRow extends StatelessWidget {
     this.trailingText,
     this.showTopDivider = false,
     this.onTap,
+    this.onMore,
   });
 
   final String label;
@@ -397,6 +425,7 @@ class _InfoRow extends StatelessWidget {
   final String? trailingText;
   final bool showTopDivider;
   final VoidCallback? onTap;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -414,7 +443,10 @@ class _InfoRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(label, style: TextStyle(color: p.muted, fontSize: 12)),
+                      Text(
+                        label,
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
                       const SizedBox(height: 2),
                       Text(
                         value,
@@ -427,10 +459,27 @@ class _InfoRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (trailingText != null)
-                  Text(
-                    trailingText!,
-                    style: TextStyle(color: p.muted, fontSize: 12),
+                if (onTap != null)
+                  IconButton(
+                    tooltip: 'Sao chép',
+                    onPressed: onTap,
+                    icon: Icon(
+                      CupertinoIcons.doc_on_doc,
+                      color: p.blue,
+                      size: 18,
+                    ),
+                  ),
+                if (onMore != null)
+                  IconButton(
+                    tooltip: trailingText ?? 'Gửi email',
+                    onPressed: onMore,
+                    icon: Icon(
+                      trailingText == null
+                          ? CupertinoIcons.mail
+                          : CupertinoIcons.ellipsis,
+                      color: p.blue,
+                      size: 18,
+                    ),
                   ),
               ],
             ),
