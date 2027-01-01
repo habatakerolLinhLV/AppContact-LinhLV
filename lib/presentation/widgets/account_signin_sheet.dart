@@ -28,10 +28,18 @@ class _AccountSignInSheet extends StatefulWidget {
 
 class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   bool _showOAuthSetup = false;
+  bool _showCustomOidc = false;
+
   late final TextEditingController _workEmailCtrl;
   late final TextEditingController _googleClientCtrl;
+  late final TextEditingController _googleSecretCtrl;
   late final TextEditingController _msClientCtrl;
   late final TextEditingController _msTenantCtrl;
+
+  late final TextEditingController _customAuthCtrl;
+  late final TextEditingController _customTokenCtrl;
+  late final TextEditingController _customApiCtrl;
+  late final TextEditingController _customClientCtrl;
 
   @override
   void initState() {
@@ -39,16 +47,27 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     final cfg = widget.controller.oauthConfig;
     _workEmailCtrl = TextEditingController(text: cfg.workEmailHint);
     _googleClientCtrl = TextEditingController(text: cfg.googleClientId);
+    _googleSecretCtrl = TextEditingController(text: cfg.googleClientSecret);
     _msClientCtrl = TextEditingController(text: cfg.microsoftClientId);
     _msTenantCtrl = TextEditingController(text: cfg.microsoftTenantId);
+
+    _customAuthCtrl = TextEditingController(text: cfg.customAuthEndpoint);
+    _customTokenCtrl = TextEditingController(text: cfg.customTokenEndpoint);
+    _customApiCtrl = TextEditingController(text: cfg.customContactsApiUrl);
+    _customClientCtrl = TextEditingController(text: cfg.customClientId);
   }
 
   @override
   void dispose() {
     _workEmailCtrl.dispose();
     _googleClientCtrl.dispose();
+    _googleSecretCtrl.dispose();
     _msClientCtrl.dispose();
     _msTenantCtrl.dispose();
+    _customAuthCtrl.dispose();
+    _customTokenCtrl.dispose();
+    _customApiCtrl.dispose();
+    _customClientCtrl.dispose();
     super.dispose();
   }
 
@@ -56,9 +75,14 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     await widget.controller.saveOAuthConfig(
       OAuthConfig(
         googleClientId: _googleClientCtrl.text,
+        googleClientSecret: _googleSecretCtrl.text,
         microsoftClientId: _msClientCtrl.text,
         microsoftTenantId: _msTenantCtrl.text,
         workEmailHint: _workEmailCtrl.text,
+        customAuthEndpoint: _customAuthCtrl.text,
+        customTokenEndpoint: _customTokenCtrl.text,
+        customContactsApiUrl: _customApiCtrl.text,
+        customClientId: _customClientCtrl.text,
       ),
     );
   }
@@ -131,6 +155,41 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     }
   }
 
+  Future<void> _handleCustomDomainSignIn() async {
+    await _saveCurrentConfig();
+    if (_customAuthCtrl.text.trim().isEmpty ||
+        _customTokenCtrl.text.trim().isEmpty ||
+        _customClientCtrl.text.trim().isEmpty) {
+      setState(() => _showCustomOidc = true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Vui lòng nhập Auth URL, Token URL và Client ID của hệ thống Domain (OIDC) bên dưới.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final msg = await widget.controller.signInCustomDomain(
+        emailHint: _workEmailCtrl.text.trim(),
+      );
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Đăng nhập Domain OIDC thất bại: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _enableDemoMode() async {
     final msg = await widget.controller.signInMicrosoft(
       demo: true,
@@ -197,7 +256,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Đăng nhập trình duyệt chính thức có Mật khẩu & 2FA/MFA',
+                              'Microsoft 365 · Google Workspace · Domain OIDC (tự gia hạn phiên)',
                               style: TextStyle(color: p.muted, fontSize: 12),
                             ),
                           ],
@@ -238,7 +297,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Corporate Email Hint Field
+                  // Corporate Email Hint
                   Text(
                     'Email cơ quan của bạn (tự điền khi đăng nhập 2FA)',
                     style: TextStyle(
@@ -251,7 +310,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   CupertinoTextField(
                     controller: _workEmailCtrl,
                     keyboardType: TextInputType.emailAddress,
-                    placeholder: 'vd: linh.lv4@seabank.com.vn',
+                    placeholder: 'vd: linh.lv4@seabank.com.vn hoặc ten@gmail.com',
                     style: TextStyle(color: p.text, fontSize: 14),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -263,7 +322,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           (_msTenantCtrl.text.isEmpty ||
                               _msTenantCtrl.text == 'common')) {
                         final domain = trimmed.split('@').last;
-                        if (domain.contains('.')) {
+                        if (domain.contains('.') && domain != 'gmail.com') {
                           _msTenantCtrl.text = domain;
                         }
                       }
@@ -271,12 +330,12 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Microsoft 365 Card (Primary)
+                  // 1. Microsoft 365
                   _ProviderCard(
                     title: 'Microsoft 365 / Entra ID',
                     subtitle: session.isMicrosoftSignedIn
                         ? '${session.microsoftEmail}${session.microsoftDemoMode ? " (Demo)" : " (Đã xác thực 2FA)"}'
-                        : 'Mở trang đăng nhập Microsoft 365 + 2FA',
+                        : 'Đăng nhập Email + Mật khẩu + 2FA/MFA',
                     accentColor: const Color(0xFF0A84FF),
                     icon: CupertinoIcons.building_2_fill,
                     isSignedIn: session.isMicrosoftSignedIn,
@@ -285,21 +344,35 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Google Workspace Card
+                  // 2. Google Workspace & Gmail
                   _ProviderCard(
                     title: 'Google Workspace & Gmail',
                     subtitle: session.isGoogleSignedIn
                         ? '${session.googleEmail}${session.googleDemoMode ? " (Demo)" : " (Đã xác thực 2FA)"}'
-                        : 'Mở trang đăng nhập Google + 2FA',
+                        : 'Danh bạ cơ quan + Cá nhân + Gmail (2FA)',
                     accentColor: const Color(0xFF34C759),
                     icon: CupertinoIcons.globe,
                     isSignedIn: session.isGoogleSignedIn,
                     onSignIn: _handleGoogleRealSignIn,
                     onSignOut: () => widget.controller.signOutGoogle(),
                   ),
+                  const SizedBox(height: 10),
+
+                  // 3. Other Corporate Domain (OIDC / SSO)
+                  _ProviderCard(
+                    title: 'Tài khoản Domain khác (OIDC / SSO)',
+                    subtitle: session.isCustomDomainSignedIn
+                        ? '${session.customDomainEmail} (Đã xác thực 2FA)'
+                        : 'Okta, Keycloak, Zoho, cổng nội bộ có 2FA',
+                    accentColor: const Color(0xFFAF52DE),
+                    icon: CupertinoIcons.lock_shield_fill,
+                    isSignedIn: session.isCustomDomainSignedIn,
+                    onSignIn: _handleCustomDomainSignIn,
+                    onSignOut: () => widget.controller.signOutCustomDomain(),
+                  ),
                   const SizedBox(height: 14),
 
-                  // OAuth Client ID Setup Accordion
+                  // OAuth Client ID Setup Accordion (Microsoft & Google)
                   InkWell(
                     onTap: () =>
                         setState(() => _showOAuthSetup = !_showOAuthSetup),
@@ -317,7 +390,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'Cấu hình Application (Client) ID để đăng nhập thật',
+                            'Cấu hình Client ID (Microsoft 365 & Google)',
                             style: TextStyle(
                               color: p.blue,
                               fontSize: 13,
@@ -341,10 +414,14 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Redirect URI cho Microsoft Entra ID (Public client / mobile & desktop): http://localhost',
-                            style: TextStyle(color: p.muted, fontSize: 12),
+                            'Microsoft Entra ID (Redirect URI: http://localhost)',
+                            style: TextStyle(
+                              color: p.muted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           CupertinoTextField(
                             controller: _msClientCtrl,
                             placeholder: 'Microsoft Application (Client) ID',
@@ -359,11 +436,28 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                             style: TextStyle(color: p.text, fontSize: 13),
                             padding: const EdgeInsets.all(10),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Google Cloud Console (Desktop OAuth Client ID)',
+                            style: TextStyle(
+                              color: p.muted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
                           CupertinoTextField(
                             controller: _googleClientCtrl,
+                            placeholder: 'Google OAuth Client ID',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoTextField(
+                            controller: _googleSecretCtrl,
+                            obscureText: true,
                             placeholder:
-                                'Google OAuth Client ID (nếu dùng Google)',
+                                'Google Client Secret (tùy chọn, nếu tạo loại Desktop)',
                             style: TextStyle(color: p.text, fontSize: 13),
                             padding: const EdgeInsets.all(10),
                           ),
@@ -372,49 +466,146 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                             children: [
                               Expanded(
                                 child: CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 9),
                                   color: p.elevated,
                                   onPressed: () => launchUrl(
                                     Uri.parse('https://entra.microsoft.com/'),
                                     mode: LaunchMode.externalApplication,
                                   ),
                                   child: Text(
-                                    'Mở Entra ID',
-                                    style: TextStyle(
-                                      color: p.text,
-                                      fontSize: 12,
-                                    ),
+                                    'Entra ID',
+                                    style: TextStyle(color: p.text, fontSize: 12),
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(vertical: 9),
+                                  color: p.elevated,
+                                  onPressed: () => launchUrl(
+                                    Uri.parse(
+                                      'https://console.cloud.google.com/apis/credentials',
+                                    ),
+                                    mode: LaunchMode.externalApplication,
+                                  ),
+                                  child: Text(
+                                    'Google Cloud',
+                                    style: TextStyle(color: p.text, fontSize: 12),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
                               Expanded(
                                 child: CupertinoButton.filled(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 9),
                                   onPressed: () async {
                                     await _saveCurrentConfig();
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         const SnackBar(
-                                          content: Text(
-                                            'Đã lưu cấu hình OAuth Client ID',
-                                          ),
+                                          content: Text('Đã lưu cấu hình OAuth'),
                                         ),
                                       );
                                     }
                                   },
                                   child: const Text(
-                                    'Lưu cấu hình',
+                                    'Lưu',
                                     style: TextStyle(fontSize: 12),
                                   ),
                                 ),
                               ),
                             ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Custom OIDC Domain Setup Accordion
+                  InkWell(
+                    onTap: () =>
+                        setState(() => _showCustomOidc = !_showCustomOidc),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _showCustomOidc
+                                ? CupertinoIcons.chevron_down
+                                : CupertinoIcons.chevron_right,
+                            size: 15,
+                            color: p.muted,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Cấu hình Domain khác (OIDC / Okta / Keycloak / API nội bộ)',
+                            style: TextStyle(color: p.muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_showCustomOidc) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: p.background,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        children: [
+                          CupertinoTextField(
+                            controller: _customAuthCtrl,
+                            placeholder: 'OIDC Authorization Endpoint URL',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoTextField(
+                            controller: _customTokenCtrl,
+                            placeholder: 'OIDC Token Endpoint URL',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoTextField(
+                            controller: _customApiCtrl,
+                            placeholder: 'Contacts Directory JSON API URL',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoTextField(
+                            controller: _customClientCtrl,
+                            placeholder: 'OIDC Client ID',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                            padding: const EdgeInsets.all(10),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: CupertinoButton.filled(
+                              padding: const EdgeInsets.symmetric(vertical: 9),
+                              onPressed: () async {
+                                await _saveCurrentConfig();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Đã lưu cấu hình Domain OIDC'),
+                                    ),
+                                  );
+                                }
+                              },
+                              child: const Text(
+                                'Lưu cấu hình Domain OIDC',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
                           ),
                         ],
                       ),

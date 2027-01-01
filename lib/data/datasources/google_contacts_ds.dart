@@ -2,36 +2,55 @@ import 'package:dio/dio.dart';
 
 import '../../domain/models/contact_model.dart';
 
-/// Fetches both Personal Google Contacts and Google Workspace Domain Directory via Google People API.
+/// Fetches all 3 Google People API sources in parallel (matching Microsoft 365):
+/// 1. `people:listDirectoryPeople` (Google Workspace Domain Directory)
+/// 2. `people/me/connections` (Saved Google Contacts)
+/// 3. `otherContacts` (People you've emailed in Gmail / Workspace)
+///
+/// Each endpoint degrades gracefully on 400/403 (e.g. personal @gmail.com has no domain directory)
+/// while rethrowing 401 so OAuthService can auto-refresh the access token.
 class GoogleContactsDataSource {
   final Dio _dio = Dio();
+
+  Future<List<AppContact>> fetchAllGoogleContacts(String accessToken) async {
+    final batches = await Future.wait([
+      fetchDomainDirectory(accessToken),
+      fetchPersonalContacts(accessToken),
+      fetchOtherContacts(accessToken),
+    ]);
+    return batches.expand((e) => e).toList();
+  }
 
   Future<List<AppContact>> fetchPersonalContacts(String accessToken) async {
     final results = <AppContact>[];
     String? pageToken;
 
-    do {
-      final response = await _dio.get(
-        'https://people.googleapis.com/v1/people/me/connections',
-        queryParameters: {
-          'personFields': 'names,emailAddresses,phoneNumbers,organizations,photos',
-          'pageSize': 1000,
-          'pageToken': ?pageToken,
-        },
-        options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
-      );
-
-      final connections = (response.data['connections'] as List?) ?? [];
-      for (final raw in connections) {
-        results.add(
-          _mapPerson(
-            Map<String, dynamic>.from(raw as Map),
-            source: ContactSource.googlePersonal,
-          ),
+    try {
+      do {
+        final response = await _dio.get(
+          'https://people.googleapis.com/v1/people/me/connections',
+          queryParameters: {
+            'personFields': 'names,emailAddresses,phoneNumbers,organizations,photos',
+            'pageSize': 1000,
+            'pageToken': ?pageToken,
+          },
+          options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
         );
-      }
-      pageToken = response.data['nextPageToken'] as String?;
-    } while (pageToken != null);
+
+        final connections = (response.data['connections'] as List?) ?? [];
+        for (final raw in connections) {
+          results.add(
+            _mapPerson(
+              Map<String, dynamic>.from(raw as Map),
+              source: ContactSource.googlePersonal,
+            ),
+          );
+        }
+        pageToken = response.data['nextPageToken'] as String?;
+      } while (pageToken != null);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) rethrow;
+    }
 
     return results;
   }
@@ -65,10 +84,42 @@ class GoogleContactsDataSource {
         pageToken = response.data['nextPageToken'] as String?;
       } while (pageToken != null);
     } on DioException catch (e) {
+      if (e.response?.statusCode == 401) rethrow;
       // Personal @gmail.com accounts return 400/403 for directory endpoint; ignore gracefully.
-      if (e.response?.statusCode != 400 && e.response?.statusCode != 403) {
-        rethrow;
-      }
+    }
+
+    return results;
+  }
+
+  Future<List<AppContact>> fetchOtherContacts(String accessToken) async {
+    final results = <AppContact>[];
+    String? pageToken;
+
+    try {
+      do {
+        final response = await _dio.get(
+          'https://people.googleapis.com/v1/otherContacts',
+          queryParameters: {
+            'readMask': 'names,emailAddresses,phoneNumbers,photos',
+            'pageSize': 1000,
+            'pageToken': ?pageToken,
+          },
+          options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+        );
+
+        final others = (response.data['otherContacts'] as List?) ?? [];
+        for (final raw in others) {
+          results.add(
+            _mapPerson(
+              Map<String, dynamic>.from(raw as Map),
+              source: ContactSource.googlePersonal,
+            ),
+          );
+        }
+        pageToken = response.data['nextPageToken'] as String?;
+      } while (pageToken != null);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) rethrow;
     }
 
     return results;
@@ -104,7 +155,7 @@ class GoogleContactsDataSource {
       sources: [source],
       notes: source == ContactSource.googleWorkspace
           ? 'Tự động đồng bộ từ Google Workspace Directory.'
-          : 'Đồng bộ từ danh bạ Google cá nhân.',
+          : 'Đồng bộ từ danh bạ Google / Gmail.',
       updatedAt: DateTime.now(),
     );
   }

@@ -365,6 +365,24 @@ class ContactController extends ChangeNotifier {
     await syncNow(silent: true);
   }
 
+  Future<String> signInCustomDomain({String? emailHint}) async {
+    isLoading = true;
+    notifyListeners();
+    try {
+      session = await _auth.signInCustomDomain(emailHint: emailHint);
+      await syncNow(silent: true);
+      return 'Đã đăng nhập ${session.customDomainEmail} (OIDC + 2FA) và tự động tải danh bạ!';
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOutCustomDomain() async {
+    session = await _auth.signOutCustomDomain();
+    await syncNow(silent: true);
+  }
+
   Future<void> saveOAuthConfig(OAuthConfig config) async {
     await _auth.saveConfig(config);
     oauthConfig = config;

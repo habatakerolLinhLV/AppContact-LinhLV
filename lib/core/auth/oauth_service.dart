@@ -13,9 +13,13 @@ class DomainSession {
   final String? googleEmail;
   final String? googleAccessToken;
   final bool googleDemoMode;
+
   final String? microsoftEmail;
   final String? microsoftAccessToken;
   final bool microsoftDemoMode;
+
+  final String? customDomainEmail;
+  final String? customDomainAccessToken;
 
   const DomainSession({
     this.googleEmail,
@@ -24,31 +28,50 @@ class DomainSession {
     this.microsoftEmail,
     this.microsoftAccessToken,
     this.microsoftDemoMode = false,
+    this.customDomainEmail,
+    this.customDomainAccessToken,
   });
 
   bool get isGoogleSignedIn => googleEmail != null;
   bool get isMicrosoftSignedIn => microsoftEmail != null;
-  bool get hasAnyDomain => isGoogleSignedIn || isMicrosoftSignedIn;
+  bool get isCustomDomainSignedIn => customDomainEmail != null;
+  bool get hasAnyDomain =>
+      isGoogleSignedIn || isMicrosoftSignedIn || isCustomDomainSignedIn;
 }
 
 class OAuthConfig {
   final String googleClientId;
+  final String googleClientSecret;
   final String microsoftClientId;
   final String microsoftTenantId;
   final String workEmailHint;
 
+  // Generic OIDC / Corporate SSO (Okta, Keycloak, Zoho, Internal Gateway, etc.)
+  final String customAuthEndpoint;
+  final String customTokenEndpoint;
+  final String customContactsApiUrl;
+  final String customClientId;
+  final String customScopes;
+
   const OAuthConfig({
     this.googleClientId = '',
+    this.googleClientSecret = '',
     this.microsoftClientId = '',
     this.microsoftTenantId = 'common',
     this.workEmailHint = '',
+    this.customAuthEndpoint = '',
+    this.customTokenEndpoint = '',
+    this.customContactsApiUrl = '',
+    this.customClientId = '',
+    this.customScopes = 'openid profile email offline_access',
   });
 }
 
-/// Cross-platform OAuth 2.0 + PKCE service for Google Workspace & Microsoft 365.
-/// Opens the official Microsoft / Google browser login supporting Password + 2FA/MFA
-/// (Microsoft Authenticator, SMS OTP, Passkey) and stores refresh tokens securely
-/// so users only complete 2FA once.
+/// Cross-platform OAuth 2.0 + PKCE service for Google Workspace/Gmail,
+/// Microsoft 365/Entra ID, and any Custom OIDC Corporate Domain.
+/// Opens the official browser sign-in supporting Password + 2FA/MFA
+/// (Google Prompt, Microsoft Authenticator, Passkey, SMS OTP) and stores
+/// refresh tokens securely so users only complete 2FA once.
 class OAuthService {
   OAuthService._();
   static final OAuthService instance = OAuthService._();
@@ -66,16 +89,28 @@ class OAuthService {
   static const _kMsRefresh = 'ms_refresh_token';
   static const _kMsDemo = 'ms_demo_mode';
 
+  static const _kCustomEmail = 'custom_domain_email';
+  static const _kCustomToken = 'custom_domain_access_token';
+  static const _kCustomRefresh = 'custom_domain_refresh_token';
+
   static const _kGoogleClientId = 'oauth_google_client_id';
+  static const _kGoogleClientSecret = 'oauth_google_client_secret';
   static const _kMsClientId = 'oauth_ms_client_id';
   static const _kMsTenantId = 'oauth_ms_tenant_id';
   static const _kWorkEmailHint = 'oauth_work_email_hint';
+
+  static const _kCustomAuth = 'oauth_custom_auth_url';
+  static const _kCustomTokenUrl = 'oauth_custom_token_url';
+  static const _kCustomApiUrl = 'oauth_custom_contacts_api_url';
+  static const _kCustomClientId = 'oauth_custom_client_id';
+  static const _kCustomScopes = 'oauth_custom_scopes';
 
   static const List<String> googleScopes = [
     'openid',
     'email',
     'profile',
     'https://www.googleapis.com/auth/contacts.readonly',
+    'https://www.googleapis.com/auth/contacts.other.readonly',
     'https://www.googleapis.com/auth/directory.readonly',
   ];
 
@@ -92,17 +127,40 @@ class OAuthService {
 
   Future<OAuthConfig> loadConfig() async {
     final prefs = await SharedPreferences.getInstance();
+    String googleSecret = '';
+    try {
+      googleSecret = await _secureStorage.read(key: _kGoogleClientSecret) ?? '';
+    } catch (_) {}
+
     return OAuthConfig(
       googleClientId: prefs.getString(_kGoogleClientId) ?? '',
+      googleClientSecret: googleSecret,
       microsoftClientId: prefs.getString(_kMsClientId) ?? '',
       microsoftTenantId: prefs.getString(_kMsTenantId) ?? 'common',
       workEmailHint: prefs.getString(_kWorkEmailHint) ?? '',
+      customAuthEndpoint: prefs.getString(_kCustomAuth) ?? '',
+      customTokenEndpoint: prefs.getString(_kCustomTokenUrl) ?? '',
+      customContactsApiUrl: prefs.getString(_kCustomApiUrl) ?? '',
+      customClientId: prefs.getString(_kCustomClientId) ?? '',
+      customScopes: prefs.getString(_kCustomScopes) ??
+          'openid profile email offline_access',
     );
   }
 
   Future<void> saveConfig(OAuthConfig config) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kGoogleClientId, config.googleClientId.trim());
+    try {
+      if (config.googleClientSecret.trim().isEmpty) {
+        await _secureStorage.delete(key: _kGoogleClientSecret);
+      } else {
+        await _secureStorage.write(
+          key: _kGoogleClientSecret,
+          value: config.googleClientSecret.trim(),
+        );
+      }
+    } catch (_) {}
+
     await prefs.setString(_kMsClientId, config.microsoftClientId.trim());
     await prefs.setString(
       _kMsTenantId,
@@ -111,15 +169,28 @@ class OAuthService {
           : config.microsoftTenantId.trim(),
     );
     await prefs.setString(_kWorkEmailHint, config.workEmailHint.trim());
+
+    await prefs.setString(_kCustomAuth, config.customAuthEndpoint.trim());
+    await prefs.setString(_kCustomTokenUrl, config.customTokenEndpoint.trim());
+    await prefs.setString(_kCustomApiUrl, config.customContactsApiUrl.trim());
+    await prefs.setString(_kCustomClientId, config.customClientId.trim());
+    await prefs.setString(
+      _kCustomScopes,
+      config.customScopes.trim().isEmpty
+          ? 'openid profile email offline_access'
+          : config.customScopes.trim(),
+    );
   }
 
   Future<DomainSession> loadSession() async {
     final prefs = await SharedPreferences.getInstance();
     String? googleToken;
     String? msToken;
+    String? customToken;
     try {
       googleToken = await _secureStorage.read(key: _kGoogleToken);
       msToken = await _secureStorage.read(key: _kMsToken);
+      customToken = await _secureStorage.read(key: _kCustomToken);
     } catch (_) {}
 
     return DomainSession(
@@ -129,10 +200,12 @@ class OAuthService {
       microsoftEmail: prefs.getString(_kMsEmail),
       microsoftAccessToken: msToken,
       microsoftDemoMode: prefs.getBool(_kMsDemo) ?? false,
+      customDomainEmail: prefs.getString(_kCustomEmail),
+      customDomainAccessToken: customToken,
     );
   }
 
-  /// Real Google OAuth 2.0 + PKCE Sign-In (supports Password + 2FA).
+  /// Real Google Workspace / Gmail OAuth 2.0 + PKCE Sign-In (Password + 2FA + Refresh Token).
   Future<DomainSession> signInGoogle({
     bool demo = false,
     String? emailHint,
@@ -148,7 +221,7 @@ class OAuthService {
 
     if (config.googleClientId.isEmpty || kIsWeb) {
       throw Exception(
-        'Chưa nhập Google OAuth Client ID. Vui lòng dán Client ID từ Google Cloud Console để đăng nhập thật.',
+        'Chưa nhập Google OAuth Client ID. Vui lòng dán Client ID từ Google Cloud Console để đăng nhập Google + 2FA.',
       );
     }
 
@@ -156,9 +229,14 @@ class OAuthService {
       authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
       tokenEndpoint: 'https://oauth2.googleapis.com/token',
       clientId: config.googleClientId,
+      clientSecret: config.googleClientSecret,
       scopes: googleScopes,
       useLocalhostHost: false,
       loginHint: emailHint ?? config.workEmailHint,
+      extraAuthParams: const {
+        'access_type': 'offline',
+        'prompt': 'consent select_account',
+      },
     );
 
     final accessToken = tokenData['access_token'] as String;
@@ -173,14 +251,49 @@ class OAuthService {
     await prefs.setString(_kGoogleEmail, email);
     await prefs.setBool(_kGoogleDemo, false);
     await _secureStorage.write(key: _kGoogleToken, value: accessToken);
-    if (refreshToken != null) {
+    if (refreshToken != null && refreshToken.isNotEmpty) {
       await _secureStorage.write(key: _kGoogleRefresh, value: refreshToken);
     }
     return loadSession();
   }
 
-  /// Real Microsoft 365 / Entra ID OAuth 2.0 + PKCE Sign-In.
-  /// Opens official Microsoft login supporting Corporate Email + Password + 2FA/MFA.
+  /// Refreshes Google access token silently using stored refresh_token
+  /// so user does NOT need to re-enter password or 2FA.
+  Future<String?> refreshGoogleTokenIfNeeded() async {
+    final config = await loadConfig();
+    if (config.googleClientId.isEmpty) return null;
+
+    String? refreshToken;
+    try {
+      refreshToken = await _secureStorage.read(key: _kGoogleRefresh);
+    } catch (_) {}
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+
+    try {
+      final body = <String, dynamic>{
+        'client_id': config.googleClientId,
+        'grant_type': 'refresh_token',
+        'refresh_token': refreshToken,
+      };
+      if (config.googleClientSecret.isNotEmpty) {
+        body['client_secret'] = config.googleClientSecret;
+      }
+      final resp = await _dio.post(
+        'https://oauth2.googleapis.com/token',
+        data: body,
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      final newAccess = resp.data['access_token'] as String?;
+      if (newAccess != null) {
+        await _secureStorage.write(key: _kGoogleToken, value: newAccess);
+      }
+      return newAccess;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Real Microsoft 365 / Entra ID OAuth 2.0 + PKCE Sign-In (Password + 2FA/MFA).
   Future<DomainSession> signInMicrosoft({
     bool demo = false,
     String? emailHint,
@@ -233,14 +346,13 @@ class OAuthService {
     await prefs.setString(_kMsEmail, email);
     await prefs.setBool(_kMsDemo, false);
     await _secureStorage.write(key: _kMsToken, value: accessToken);
-    if (refreshToken != null) {
+    if (refreshToken != null && refreshToken.isNotEmpty) {
       await _secureStorage.write(key: _kMsRefresh, value: refreshToken);
     }
     return loadSession();
   }
 
-  /// Refreshes Microsoft access token silently using stored refresh_token
-  /// so user does NOT need to re-enter password or 2FA.
+  /// Refreshes Microsoft access token silently using stored refresh_token.
   Future<String?> refreshMicrosoftTokenIfNeeded() async {
     final config = await loadConfig();
     if (config.microsoftClientId.isEmpty) return null;
@@ -280,6 +392,83 @@ class OAuthService {
     }
   }
 
+  /// Generic OIDC / Corporate SSO Sign-In (Okta, Keycloak, Zoho, Internal API) with 2FA + PKCE.
+  Future<DomainSession> signInCustomDomain({String? emailHint}) async {
+    final config = await loadConfig();
+    if (config.customAuthEndpoint.isEmpty ||
+        config.customTokenEndpoint.isEmpty ||
+        config.customClientId.isEmpty ||
+        kIsWeb) {
+      throw Exception(
+        'Vui lòng nhập đầy đủ Auth URL, Token URL và Client ID trong mục Domain khác (OIDC).',
+      );
+    }
+
+    final scopes = config.customScopes
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    final tokenData = await _performLoopbackPkce(
+      authorizationEndpoint: config.customAuthEndpoint,
+      tokenEndpoint: config.customTokenEndpoint,
+      clientId: config.customClientId,
+      scopes: scopes,
+      useLocalhostHost: true,
+      loginHint: emailHint ?? config.workEmailHint,
+    );
+
+    final accessToken = tokenData['access_token'] as String;
+    final refreshToken = tokenData['refresh_token'] as String?;
+    final email = (emailHint ?? config.workEmailHint).trim().isNotEmpty
+        ? (emailHint ?? config.workEmailHint).trim()
+        : Uri.parse(config.customAuthEndpoint).host;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCustomEmail, email);
+    await _secureStorage.write(key: _kCustomToken, value: accessToken);
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      await _secureStorage.write(key: _kCustomRefresh, value: refreshToken);
+    }
+    return loadSession();
+  }
+
+  Future<String?> refreshCustomDomainTokenIfNeeded() async {
+    final config = await loadConfig();
+    if (config.customTokenEndpoint.isEmpty || config.customClientId.isEmpty) {
+      return null;
+    }
+
+    String? refreshToken;
+    try {
+      refreshToken = await _secureStorage.read(key: _kCustomRefresh);
+    } catch (_) {}
+    if (refreshToken == null || refreshToken.isEmpty) return null;
+
+    try {
+      final resp = await _dio.post(
+        config.customTokenEndpoint,
+        data: {
+          'client_id': config.customClientId,
+          'grant_type': 'refresh_token',
+          'refresh_token': refreshToken,
+        },
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      );
+      final newAccess = resp.data['access_token'] as String?;
+      final newRefresh = resp.data['refresh_token'] as String?;
+      if (newAccess != null) {
+        await _secureStorage.write(key: _kCustomToken, value: newAccess);
+      }
+      if (newRefresh != null) {
+        await _secureStorage.write(key: _kCustomRefresh, value: newRefresh);
+      }
+      return newAccess;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<DomainSession> signOutGoogle() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kGoogleEmail);
@@ -302,15 +491,26 @@ class OAuthService {
     return loadSession();
   }
 
+  Future<DomainSession> signOutCustomDomain() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kCustomEmail);
+    try {
+      await _secureStorage.delete(key: _kCustomToken);
+      await _secureStorage.delete(key: _kCustomRefresh);
+    } catch (_) {}
+    return loadSession();
+  }
+
   /// Standard RFC 8252 Loopback OAuth 2.0 + PKCE flow for Mobile & Desktop.
-  /// Uses `http://localhost:<port>` for Microsoft Entra ID and `http://127.0.0.1:<port>/callback` for Google.
   Future<Map<String, dynamic>> _performLoopbackPkce({
     required String authorizationEndpoint,
     required String tokenEndpoint,
     required String clientId,
     required List<String> scopes,
     required bool useLocalhostHost,
+    String clientSecret = '',
     String? loginHint,
+    Map<String, String> extraAuthParams = const {},
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final redirectUri = useLocalhostHost
@@ -330,6 +530,7 @@ class OAuthService {
       'code_challenge': challenge,
       'code_challenge_method': 'S256',
       'prompt': 'select_account',
+      ...extraAuthParams,
     };
     if (loginHint != null && loginHint.trim().isNotEmpty) {
       params['login_hint'] = loginHint.trim();
@@ -360,7 +561,7 @@ class OAuthService {
           '<h2 style="margin-top:0;color:${error == null ? "#34C759" : "#FF3B30"}">'
           '${error == null ? "Đăng nhập AppContact thành công!" : "Đăng nhập chưa hoàn tất"}</h2>'
           '<p style="color:#6C6C70;font-size:14px;">'
-          '${error == null ? "Bạn hãy quay lại ứng dụng AppContact — danh bạ cơ quan đang tự động tải về." : (errorDesc ?? error)}'
+          '${error == null ? "Bạn hãy quay lại ứng dụng AppContact — danh bạ đang tự động tải về." : (errorDesc ?? error)}'
           '</p></div></body></html>',
         );
       await request.response.close();
@@ -369,15 +570,20 @@ class OAuthService {
         throw Exception(errorDesc ?? error ?? 'Không nhận được mã xác thực');
       }
 
+      final tokenBody = <String, dynamic>{
+        'client_id': clientId,
+        'code': code,
+        'code_verifier': verifier,
+        'redirect_uri': redirectUri,
+        'grant_type': 'authorization_code',
+      };
+      if (clientSecret.trim().isNotEmpty) {
+        tokenBody['client_secret'] = clientSecret.trim();
+      }
+
       final tokenResponse = await _dio.post(
         tokenEndpoint,
-        data: {
-          'client_id': clientId,
-          'code': code,
-          'code_verifier': verifier,
-          'redirect_uri': redirectUri,
-          'grant_type': 'authorization_code',
-        },
+        data: tokenBody,
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
       return Map<String, dynamic>.from(tokenResponse.data as Map);

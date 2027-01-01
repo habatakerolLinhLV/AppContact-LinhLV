@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/auth/oauth_service.dart';
 import '../../domain/models/contact_model.dart';
+import '../datasources/custom_domain_ds.dart';
 import '../datasources/demo_contacts_ds.dart';
 import '../datasources/device_contacts_ds.dart';
 import '../datasources/google_contacts_ds.dart';
@@ -15,31 +16,34 @@ class ContactRepository {
     DeviceContactsDataSource? deviceDs,
     GoogleContactsDataSource? googleDs,
     MicrosoftContactsDataSource? microsoftDs,
+    CustomDomainDataSource? customDomainDs,
   })  : _db = db ?? AppDatabase.instance,
         _deviceDs = deviceDs ?? DeviceContactsDataSource(),
         _googleDs = googleDs ?? GoogleContactsDataSource(),
-        _microsoftDs = microsoftDs ?? MicrosoftContactsDataSource();
+        _microsoftDs = microsoftDs ?? MicrosoftContactsDataSource(),
+        _customDomainDs = customDomainDs ?? CustomDomainDataSource();
 
   final AppDatabase _db;
   final DeviceContactsDataSource _deviceDs;
   final GoogleContactsDataSource _googleDs;
   final MicrosoftContactsDataSource _microsoftDs;
+  final CustomDomainDataSource _customDomainDs;
 
   Future<List<AppContact>> getCachedContacts() => _db.getAllContacts();
 
   Future<List<AppContact>> syncAll(DomainSession session) async {
     final futures = <Future<List<AppContact>>>[];
 
+    // 1. Google Workspace + Gmail Personal + Other Contacts (with 401 auto-refresh)
     if (session.isGoogleSignedIn) {
       if (session.googleDemoMode || session.googleAccessToken == null) {
         futures.add(Future.value(DemoContactsDataSource.googleWorkspaceDemo()));
       } else {
-        final token = session.googleAccessToken!;
-        futures.add(_googleDs.fetchDomainDirectory(token));
-        futures.add(_googleDs.fetchPersonalContacts(token));
+        futures.add(_fetchGoogleWithAutoRefresh(session.googleAccessToken!));
       }
     }
 
+    // 2. Microsoft 365 / Entra ID (3 Graph endpoints with 401 auto-refresh)
     if (session.isMicrosoftSignedIn) {
       if (session.microsoftDemoMode || session.microsoftAccessToken == null) {
         futures.add(Future.value(DemoContactsDataSource.microsoft365Demo()));
@@ -48,12 +52,20 @@ class ContactRepository {
       }
     }
 
+    // 3. Other Corporate Domain (Generic OIDC with 401 auto-refresh)
+    if (session.isCustomDomainSignedIn &&
+        session.customDomainAccessToken != null) {
+      futures.add(
+        _fetchCustomDomainWithAutoRefresh(session.customDomainAccessToken!),
+      );
+    }
+
+    // 4. Native Device / iCloud Contacts
     futures.add(_deviceDs.fetchDeviceContacts());
 
     final batches = await Future.wait(futures);
     final allRaw = batches.expand((e) => e).toList();
 
-    // Offload deduplication & Vietnamese sorting to a background Isolate for 120Hz zero-jank UI
     final result = kIsWeb
         ? mergeAndSortContacts(allRaw)
         : await Isolate.run(() => mergeAndSortContacts(allRaw));
@@ -62,13 +74,49 @@ class ContactRepository {
     return result;
   }
 
+  Future<List<AppContact>> _fetchGoogleWithAutoRefresh(String token) async {
+    try {
+      return await _googleDs.fetchAllGoogleContacts(token);
+    } catch (_) {
+      final refreshed = await OAuthService.instance.refreshGoogleTokenIfNeeded();
+      if (refreshed != null && refreshed.isNotEmpty) {
+        return _googleDs.fetchAllGoogleContacts(refreshed);
+      }
+      rethrow;
+    }
+  }
+
   Future<List<AppContact>> _fetchMicrosoftWithAutoRefresh(String token) async {
     try {
       return await _microsoftDs.fetchAllMicrosoftContacts(token);
     } catch (_) {
-      final refreshed = await OAuthService.instance.refreshMicrosoftTokenIfNeeded();
+      final refreshed =
+          await OAuthService.instance.refreshMicrosoftTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
         return _microsoftDs.fetchAllMicrosoftContacts(refreshed);
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<AppContact>> _fetchCustomDomainWithAutoRefresh(
+    String token,
+  ) async {
+    final config = await OAuthService.instance.loadConfig();
+    if (config.customContactsApiUrl.isEmpty) return [];
+    try {
+      return await _customDomainDs.fetchContacts(
+        apiUrl: config.customContactsApiUrl,
+        accessToken: token,
+      );
+    } catch (_) {
+      final refreshed =
+          await OAuthService.instance.refreshCustomDomainTokenIfNeeded();
+      if (refreshed != null && refreshed.isNotEmpty) {
+        return _customDomainDs.fetchContacts(
+          apiUrl: config.customContactsApiUrl,
+          accessToken: refreshed,
+        );
       }
       rethrow;
     }
@@ -113,7 +161,6 @@ class ContactRepository {
         (a, b) => AppContact.removeVietnameseDiacritics(a.displayName)
             .compareTo(AppContact.removeVietnameseDiacritics(b.displayName)),
       );
-    // Warm up late final search/display fields inside the background Isolate
     for (final c in sorted) {
       c.matchesNormalizedQuery('', '');
       c.acronym;
