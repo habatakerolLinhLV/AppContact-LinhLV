@@ -46,6 +46,22 @@ class _AppContactAppState extends State<AppContactApp> {
           themeMode: themeMode,
           theme: _light,
           darkTheme: _dark,
+          builder: (context, child) {
+            return ValueListenableBuilder<double>(
+              valueListenable: _controller.fontScaleListenable,
+              child: child,
+              builder: (context, scale, inner) {
+                final mq = MediaQuery.of(context);
+                final effectiveScale = mq.textScaler.scale(1.0) * scale;
+                return MediaQuery(
+                  data: mq.copyWith(
+                    textScaler: TextScaler.linear(effectiveScale.clamp(0.8, 2.2)),
+                  ),
+                  child: inner!,
+                );
+              },
+            );
+          },
           home: home,
         );
       },

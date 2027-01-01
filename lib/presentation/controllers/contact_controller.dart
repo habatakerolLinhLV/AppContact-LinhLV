@@ -77,6 +77,14 @@ class ContactController extends ChangeNotifier {
 
   static const _kThemeMode = 'app_theme_mode';
   static const _kFavoriteIds = 'app_favorite_contact_ids';
+  static const _kFontScale = 'app_font_scale';
+  static const _kDefaultSim = 'app_default_sim';
+  static const _kDirectCall = 'app_direct_call';
+  static const _kSwipeRight = 'app_swipe_right_action';
+  static const _kSwipeLeft = 'app_swipe_left_action';
+  static const _kHideUnnamed = 'app_hide_unnamed';
+  static const _kRecentQueries = 'app_recent_search_queries';
+  static const _kRecentContactIds = 'app_recent_contact_ids';
 
   // Exact heights for O(1) A-Z jump, growing with the system text size.
   // Text in these widgets uses `height: textLineHeight`.
@@ -95,6 +103,17 @@ class ContactController extends ChangeNotifier {
   );
   ThemeMode get themeMode => themeModeListenable.value;
   set themeMode(ThemeMode mode) => themeModeListenable.value = mode;
+
+  final ValueNotifier<double> fontScaleListenable = ValueNotifier(1.0);
+  double get fontScale => fontScaleListenable.value;
+
+  int? defaultSimIndex;
+  bool directCallEnabled = true;
+  String swipeRightAction = 'call';
+  String swipeLeftAction = 'favorite';
+  bool hideUnnamedContacts = false;
+  List<String> recentSearchQueries = [];
+  List<String> recentContactIds = [];
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
@@ -167,6 +186,15 @@ class ContactController extends ChangeNotifier {
     }
 
     _favoriteIds = (prefs.getStringList(_kFavoriteIds) ?? []).toSet();
+    fontScaleListenable.value = (prefs.getDouble(_kFontScale) ?? 1.0).clamp(0.85, 1.4);
+    final savedSim = prefs.getInt(_kDefaultSim);
+    defaultSimIndex = (savedSim != null && savedSim >= 0) ? savedSim : null;
+    directCallEnabled = prefs.getBool(_kDirectCall) ?? true;
+    swipeRightAction = prefs.getString(_kSwipeRight) ?? 'call';
+    swipeLeftAction = prefs.getString(_kSwipeLeft) ?? 'favorite';
+    hideUnnamedContacts = prefs.getBool(_kHideUnnamed) ?? false;
+    recentSearchQueries = prefs.getStringList(_kRecentQueries) ?? [];
+    recentContactIds = prefs.getStringList(_kRecentContactIds) ?? [];
 
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
@@ -239,6 +267,7 @@ class ContactController extends ChangeNotifier {
     final filtered = <AppContact>[];
     for (final c in candidates ?? _allContacts) {
       if (domainOnly && !c.isDomainContact) continue;
+      if (hideUnnamedContacts && isUnnamedContact(c)) continue;
       if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) continue;
       if (departmentFilter != null && c.department != departmentFilter) {
         continue;
@@ -293,6 +322,135 @@ class ContactController extends ChangeNotifier {
     final view = _cachedAllView ??= _buildFlatView(domainOnly: false);
     _previousAll = null;
     return view;
+  }
+
+  static final RegExp _unnamedRe = RegExp(r'^[+\d\s().-]+$');
+  static bool isUnnamedContact(AppContact c) => _unnamedRe.hasMatch(c.displayName.trim());
+
+  /// Ranked search results ordered from BEST match (index 0) to weakest match,
+  /// ideal for `ListView.builder(reverse: true)` so the most exact match sits
+  /// at the very bottom right above the search bar for 1-handed tapping.
+  List<AppContact> rankedSearchResults({bool domainOnly = false}) {
+    final normQ = AppContact.removeVietnameseDiacritics(searchQuery.trim());
+    if (normQ.isEmpty) return const [];
+    final digitsQ = normQ.replaceAll(_nonDigits, '');
+
+    final base = flatView(domainOnly: domainOnly).contacts;
+    if (base.isEmpty) return const [];
+
+    final scored = <(AppContact, int)>[];
+    for (final c in base) {
+      scored.add((c, _scoreContact(c, normQ, digitsQ)));
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final item in scored) item.$1];
+  }
+
+  static int _scoreContact(AppContact c, String normQ, String digitsQ) {
+    if (c.acronym == normQ) return 100;
+    final normName = AppContact.removeVietnameseDiacritics(c.displayName);
+    if (normName == normQ) return 98;
+    if (c.acronym.startsWith(normQ)) return 88;
+    if (normName.startsWith(normQ)) return 82;
+    for (final word in normName.split(' ')) {
+      if (word == normQ) return 78;
+      if (word.startsWith(normQ)) return 70;
+    }
+    if (digitsQ.length >= 3 && c.phoneDigits.contains(digitsQ)) return 65;
+    if (c.acronym.contains(normQ)) return 55;
+    return 40;
+  }
+
+  List<AppContact> get recentContacts {
+    if (recentContactIds.isEmpty || _allContacts.isEmpty) return const [];
+    final byId = <String, AppContact>{};
+    for (final c in _allContacts) {
+      byId[c.id] = c;
+    }
+    return [
+      for (final id in recentContactIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+  }
+
+  Future<void> recordRecentSearch(String rawQuery) async {
+    final q = rawQuery.trim();
+    if (q.isEmpty) return;
+    recentSearchQueries = [
+      q,
+      ...recentSearchQueries.where((e) => e.toLowerCase() != q.toLowerCase()),
+    ].take(8).toList();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kRecentQueries, recentSearchQueries);
+  }
+
+  Future<void> recordRecentContact(String id) async {
+    if (id.isEmpty) return;
+    recentContactIds = [
+      id,
+      ...recentContactIds.where((e) => e != id),
+    ].take(5).toList();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kRecentContactIds, recentContactIds);
+  }
+
+  Future<void> clearRecentSearches() async {
+    recentSearchQueries = [];
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kRecentQueries);
+  }
+
+  Future<void> setFontScale(double scale) async {
+    final clamped = scale.clamp(0.85, 1.4);
+    if (fontScaleListenable.value == clamped) return;
+    fontScaleListenable.value = clamped;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kFontScale, clamped);
+  }
+
+  Future<void> setDefaultSimIndex(int? index) async {
+    defaultSimIndex = index;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    if (index == null) {
+      await prefs.remove(_kDefaultSim);
+    } else {
+      await prefs.setInt(_kDefaultSim, index);
+    }
+  }
+
+  Future<void> setDirectCallEnabled(bool enabled) async {
+    directCallEnabled = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDirectCall, enabled);
+  }
+
+  Future<void> setSwipeRightAction(String action) async {
+    swipeRightAction = action;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kSwipeRight, action);
+  }
+
+  Future<void> setSwipeLeftAction(String action) async {
+    swipeLeftAction = action;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kSwipeLeft, action);
+  }
+
+  Future<void> setHideUnnamedContacts(bool hide) async {
+    if (hideUnnamedContacts == hide) return;
+    hideUnnamedContacts = hide;
+    _invalidateFilteredViews();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kHideUnnamed, hide);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -661,6 +819,7 @@ class ContactController extends ChangeNotifier {
     _resumeListener?.dispose();
     _bridge.setOnContactsChanged(null);
     themeModeListenable.dispose();
+    fontScaleListenable.dispose();
     super.dispose();
   }
 

@@ -1,3 +1,5 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:app_contact/presentation/controllers/contact_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app_contact/core/update/update_service.dart';
 import 'package:app_contact/core/utils/ott_launcher.dart';
@@ -123,5 +125,38 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(merged.first.phones,
         ['0983 221 409', '0912 000 111', '024 3944 8688']);
     expect(AppContact.fromMap(merged.first.toMap()).phones, merged.first.phones);
+  });
+
+  test('v4.9.0: rankedSearchResults puts exact acronym match at index 0 (bottom-up), supports recent history and hideUnnamedContacts', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final ctrl = ContactController();
+    ctrl.setContactsForTest([
+      person('1', '+84 946182760', ['+84946182760']),
+      person('2', 'Trần Thanh Hải Dương', ['0911111111']),
+      person('3', 'Trần Thu Hà', ['0983221409']),
+      person('4', 'Nguyễn Minh Quân', ['0901234567']),
+    ]);
+
+    // Acronym 'tth' -> Trần Thu Hà (exact acronym 'tth') ranks #1 (index 0 for reverse ListView)
+    ctrl.setSearchQuery('tth');
+    final hits = ctrl.rankedSearchResults();
+    expect(hits.first.displayName, 'Trần Thu Hà');
+    expect(hits.length, 2);
+
+    // Recent search & contact history
+    await ctrl.recordRecentSearch('tth');
+    await ctrl.recordRecentContact('3');
+    expect(ctrl.recentSearchQueries, ['tth']);
+    expect(ctrl.recentContacts.first.id, '3');
+
+    // Hide unnamed contacts removes '+84 946182760'
+    ctrl.setSearchQuery('');
+    await ctrl.setHideUnnamedContacts(true);
+    expect(
+      ctrl.flatView().contacts.any((c) => c.displayName == '+84 946182760'),
+      isFalse,
+    );
+    ctrl.dispose();
   });
 }

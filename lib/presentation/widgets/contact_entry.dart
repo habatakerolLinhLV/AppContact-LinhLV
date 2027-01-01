@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -128,7 +129,7 @@ class _DialPadState extends State<DialPad> {
 
   Future<void> call(String n) async {
     try {
-      if (await OttLauncher.callPhone(n)) return;
+      if (await OttLauncher.callPhone(n, simIndex: widget.ctrl.defaultSimIndex, direct: widget.ctrl.directCallEnabled)) return;
     } catch (_) {}
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -322,39 +323,96 @@ class _DialPadState extends State<DialPad> {
                           ],
                         ),
                       ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        IconButton(
-                          onPressed: value.isEmpty ? () => change('+') : null,
-                          icon: const Icon(Icons.add),
-                        ),
-                        GestureDetector(
-                          onLongPress: valid
-                              ? () => OttLauncher.showSimPickerAndCall(
-                                    context,
-                                    value,
-                                  )
-                              : null,
-                          child: IconButton.filled(
-                            style: IconButton.styleFrom(
-                              backgroundColor: valid ? Colors.green : null,
-                              minimumSize: const Size.square(54),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          SizedBox.square(
+                            dimension: size,
+                            child: Center(
+                              child: valid
+                                  ? CupertinoButton(
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () async {
+                                        final done = await addPerson(
+                                          context,
+                                          widget.ctrl,
+                                          value,
+                                        );
+                                        if (done && context.mounted) {
+                                          Navigator.pop(context);
+                                        }
+                                      },
+                                      child: const Text(
+                                        '+ Lưu',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    )
+                                  : CupertinoButton(
+                                      padding: EdgeInsets.zero,
+                                      onPressed: value.isEmpty
+                                          ? () => change('+')
+                                          : null,
+                                      child: Icon(
+                                        CupertinoIcons.add,
+                                        size: 24,
+                                        color: value.isEmpty
+                                            ? CupertinoColors.activeBlue
+                                            : CupertinoColors.tertiaryLabel,
+                                      ),
+                                    ),
                             ),
-                            onPressed: valid ? () => call(value) : null,
-                            icon: const Icon(Icons.phone),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Xóa',
-                          onPressed: value.isEmpty
-                              ? null
-                              : () => change(
-                                  value.substring(0, value.length - 1),
+                          SizedBox.square(
+                            dimension: size,
+                            child: GestureDetector(
+                              onLongPress: valid
+                                  ? () => OttLauncher.showSimPickerAndCall(
+                                        context,
+                                        value,
+                                      )
+                                  : null,
+                              child: CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                borderRadius: BorderRadius.circular(size / 2),
+                                color: valid
+                                    ? const Color(0xFF34C759)
+                                    : CupertinoColors.systemGrey4,
+                                onPressed: valid ? () => call(value) : null,
+                                child: const Icon(
+                                  CupertinoIcons.phone_fill,
+                                  color: Colors.white,
+                                  size: 28,
                                 ),
-                          icon: const Icon(Icons.backspace_outlined),
-                        ),
-                      ],
+                              ),
+                            ),
+                          ),
+                          SizedBox.square(
+                            dimension: size,
+                            child: Center(
+                              child: CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                onPressed: value.isEmpty
+                                    ? null
+                                    : () => change(
+                                        value.substring(0, value.length - 1),
+                                      ),
+                                child: Icon(
+                                  CupertinoIcons.delete_left_fill,
+                                  size: 22,
+                                  color: value.isEmpty
+                                      ? CupertinoColors.tertiaryLabel
+                                      : Theme.of(context).colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 6),
                   ],

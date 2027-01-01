@@ -202,23 +202,23 @@ class AppleQuickOttBar extends StatelessWidget {
           bg: callBg,
           onTap: onCall,
           onLongPress: onCallLongPress,
-          child: Icon(CupertinoIcons.phone_fill, size: 14, color: callFg),
+          child: Icon(CupertinoIcons.phone_fill, size: 15, color: callFg),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 10),
         _LightPill(
           bg: zaloBg,
           onTap: onZalo,
           child: ZaloSignatureIcon(
-            size: 18,
+            size: 19,
             color: zaloFg,
             textColor: zaloText,
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 10),
         _LightPill(
           bg: waBg,
           onTap: onWhatsApp,
-          child: WhatsAppSignatureIcon(size: 18, color: waFg),
+          child: WhatsAppSignatureIcon(size: 19, color: waFg),
         ),
       ],
     );
@@ -246,7 +246,7 @@ class _LightPill extends StatelessWidget {
       onLongPress: onLongPress,
       child: DecoratedBox(
         decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-        child: SizedBox(width: 30, height: 30, child: Center(child: child)),
+        child: SizedBox(width: 34, height: 34, child: Center(child: child)),
       ),
     );
   }

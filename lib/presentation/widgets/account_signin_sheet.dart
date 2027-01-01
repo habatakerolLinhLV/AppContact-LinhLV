@@ -328,7 +328,110 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                       },
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+
+                  // Expanded Apple Inset Settings: Font Size, Dual SIM, Swipe, Display
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.background,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: Column(
+                      children: [
+                        _SettingSegmentRow<double>(
+                          label: 'Cỡ chữ',
+                          value: _nearestFontStep(widget.controller.fontScale),
+                          options: {
+                            0.9: 'Nhỏ',
+                            1.0: 'Chuẩn',
+                            1.15: 'Lớn',
+                            1.3: 'Rất lớn',
+                          },
+                          onChanged: widget.controller.setFontScale,
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        _SettingSegmentRow<int>(
+                          label: 'SIM mặc định',
+                          value: widget.controller.defaultSimIndex ?? -1,
+                          options: const {
+                            -1: 'Hỏi',
+                            0: 'SIM 1',
+                            1: 'SIM 2',
+                          },
+                          onChanged: (v) => widget.controller.setDefaultSimIndex(
+                            v < 0 ? null : v,
+                          ),
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        _SettingSegmentRow<String>(
+                          label: 'Vuốt Trái → Phải',
+                          value: widget.controller.swipeRightAction,
+                          options: const {
+                            'call': 'Gọi',
+                            'zalo': 'Zalo',
+                            'whatsapp': 'WA',
+                          },
+                          onChanged: widget.controller.setSwipeRightAction,
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        _SettingSegmentRow<String>(
+                          label: 'Vuốt Phải → Trái',
+                          value: widget.controller.swipeLeftAction,
+                          options: const {
+                            'favorite': 'VIP ★',
+                            'zalo': 'Zalo',
+                          },
+                          onChanged: widget.controller.setSwipeLeftAction,
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Gọi thẳng 1 chạm (không qua trình quay số)',
+                                style: TextStyle(color: p.text, fontSize: 13),
+                              ),
+                              CupertinoSwitch(
+                                value: widget.controller.directCallEnabled,
+                                activeTrackColor: p.blue,
+                                onChanged:
+                                    widget.controller.setDirectCallEnabled,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Ẩn số lạ chưa lưu tên',
+                                style: TextStyle(color: p.text, fontSize: 13),
+                              ),
+                              CupertinoSwitch(
+                                value: widget.controller.hideUnnamedContacts,
+                                activeTrackColor: p.blue,
+                                onChanged:
+                                    widget.controller.setHideUnnamedContacts,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
 
                   // Clean 1-Tap Connect Cards — like Google Contacts
                   _ProviderCard(
@@ -822,6 +925,68 @@ class _ProviderCard extends StatelessWidget {
               onPressed: onConnect,
               child: const Text('Kết nối', style: TextStyle(fontSize: 12)),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+double _nearestFontStep(double scale) {
+  const steps = [0.9, 1.0, 1.15, 1.3];
+  var best = 1.0;
+  var diff = 99.0;
+  for (final s in steps) {
+    final d = (scale - s).abs();
+    if (d < diff) {
+      diff = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+class _SettingSegmentRow<T extends Object> extends StatelessWidget {
+  const _SettingSegmentRow({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final String label;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ApplePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: p.text, fontSize: 13),
+            ),
+          ),
+          CupertinoSlidingSegmentedControl<T>(
+            groupValue: options.containsKey(value) ? value : options.keys.first,
+            children: {
+              for (final entry in options.entries)
+                entry.key: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    entry.value,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+            },
+            onValueChanged: (v) {
+              if (v != null) onChanged(v);
+            },
+          ),
         ],
       ),
     );

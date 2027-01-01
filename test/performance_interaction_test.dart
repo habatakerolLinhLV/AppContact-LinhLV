@@ -244,7 +244,7 @@ void main() {
       expect(ctrl.filteredContacts().isNotEmpty, isTrue);
 
       // 5. Open Contact Detail & verify 4 direct 1-tap actions (Gọi, Zalo, WhatsApp, Mail)
-      final firstContact = ctrl.filteredContacts().first;
+      final firstContact = ctrl.rankedSearchResults().first;
       await tester.tap(find.text(firstContact.displayName));
       await tester.pumpAndSettle();
       expect(find.text('Gọi'), findsOneWidget);

@@ -39,11 +39,15 @@ class OttLauncher {
   /// Calls immediately on Android via `ACTION_CALL` (falls back to `tel:` dialer
   /// if permission is denied or on iOS/macOS/Desktop). Optionally targets a specific
   /// SIM slot (`simIndex`) on Dual SIM phones.
-  static Future<bool> callPhone(String phone, {int? simIndex}) async {
+  static Future<bool> callPhone(
+    String phone, {
+    int? simIndex,
+    bool direct = true,
+  }) async {
     HapticFeedback.mediumImpact();
     final cleaned = phone.replaceAll(RegExp(r'\s+'), '');
     if (cleaned.isEmpty) return false;
-    if (!kIsWeb && Platform.isAndroid) {
+    if (direct && !kIsWeb && Platform.isAndroid) {
       try {
         final ok = await _channel.invokeMethod<bool>('callDirect', {
           'phone': cleaned,

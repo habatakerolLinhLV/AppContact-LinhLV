@@ -28,6 +28,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _mobileScrollCtrl = ScrollController();
   int _mobileTabIndex = 0;
   Future<void> _dial() async {
@@ -50,9 +51,14 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _lastShownWarning;
   bool _warningVisible = false;
 
+  void _onSearchFocus() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _searchFocusNode.addListener(_onSearchFocus);
     _checkUpdateSilently();
   }
 
@@ -74,6 +80,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _warningTimer?.cancel();
+    _searchFocusNode.removeListener(_onSearchFocus);
+    _searchFocusNode.dispose();
     _searchCtrl.dispose();
     _mobileScrollCtrl.dispose();
     super.dispose();
@@ -460,11 +468,18 @@ class _HomeScreenState extends State<HomeScreen> {
       minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: CupertinoSearchTextField(
         controller: _searchCtrl,
+        focusNode: _searchFocusNode,
         backgroundColor: p.card,
         borderRadius: BorderRadius.circular(24),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 13),
-        placeholder: 'Tìm tên, viết tắt (nmq), 4 số cuối...',
+        placeholder: 'Tìm tên, viết tắt (tth, nmq), 4 số cuối...',
         style: TextStyle(color: p.text, fontSize: 16),
+        onSubmitted: (value) => ctrl.recordRecentSearch(value),
+        onSuffixTap: () {
+          _searchCtrl.clear();
+          ctrl.setSearchQuery('');
+          _searchFocusNode.unfocus();
+        },
         onChanged: (value) {
           if (_mobileScrollCtrl.hasClients && _mobileScrollCtrl.offset > 0) {
             _mobileScrollCtrl.jumpTo(0);
@@ -502,7 +517,9 @@ class _HomeScreenState extends State<HomeScreen> {
       body: Column(
         children: [
           Expanded(
-            child: Stack(
+            child: (ctrl.searchQuery.isNotEmpty || _searchFocusNode.hasFocus)
+                ? _buildMobileSearchStage(context, ctrl, scaler)
+                : Stack(
               children: [
                 CustomScrollView(
                   controller: _mobileScrollCtrl,
@@ -522,9 +539,20 @@ class _HomeScreenState extends State<HomeScreen> {
                       leading: CupertinoButton(
                         padding: EdgeInsets.zero,
                         onPressed: () => showAccountSignInSheet(context, ctrl),
-                        child: Text(
-                          'Tài khoản',
-                          style: TextStyle(color: p.blue, fontSize: 15),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.gear_solid,
+                              size: 18,
+                              color: p.blue,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Cài đặt',
+                              style: TextStyle(color: p.blue, fontSize: 15),
+                            ),
+                          ],
                         ),
                       ),
                       largeTitle: Text(
@@ -534,15 +562,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          CupertinoButton(
-                            padding: EdgeInsets.zero,
-                            minimumSize: const Size(34, 36),
-                            onPressed: () => addPerson(context, ctrl),
-                            child: const Icon(
-                              CupertinoIcons.add,
-                              semanticLabel: 'Thêm liên hệ',
-                            ),
-                          ),
                           CupertinoButton(
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                             minimumSize: const Size(0, 30),
@@ -814,6 +833,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ) =>
                                 _MobileFlatContactRow(
                                   contact: contact,
+                                  controller: ctrl,
                                   isFavorite: ctrl.isFavorite(contact.id),
                                   isFirstInGroup: isFirstInGroup,
                                   isLastInGroup: isLastInGroup,
@@ -895,7 +915,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (index == 2) {
                   _dial();
                 } else if (index == 3) {
-                  showAccountSignInSheet(context, ctrl);
+                  addPerson(context, ctrl);
                 } else {
                   setState(() => _mobileTabIndex = index);
                 }
@@ -910,15 +930,228 @@ class _HomeScreenState extends State<HomeScreen> {
                   label: 'Cơ quan',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(Icons.dialpad),
+                  icon: Icon(CupertinoIcons.circle_grid_3x3_fill),
                   label: 'Bàn phím',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.person_crop_circle),
-                  label: 'Tài khoản',
+                  icon: Icon(CupertinoIcons.person_badge_plus_fill),
+                  label: 'Thêm mới',
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildMobileSearchStage(
+    BuildContext context,
+    ContactController ctrl,
+    TextScaler scaler,
+  ) {
+    final p = ApplePalette.of(context);
+    final query = ctrl.searchQuery.trim();
+
+    if (query.isEmpty) {
+      final recents = ctrl.recentContacts;
+      final queries = ctrl.recentSearchQueries;
+      return SafeArea(
+        bottom: false,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: SingleChildScrollView(
+            reverse: true,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (recents.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Liên hệ gần đây',
+                          style: TextStyle(
+                            color: p.muted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () => _searchFocusNode.unfocus(),
+                          child: Text(
+                            'Đóng',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  for (var i = 0; i < recents.length; i++)
+                    _MobileFlatContactRow(
+                      contact: recents[i],
+                      controller: ctrl,
+                      isFavorite: ctrl.isFavorite(recents[i].id),
+                      isFirstInGroup: i == 0,
+                      isLastInGroup: i == recents.length - 1,
+                      onTap: () {
+                        ctrl.recordRecentContact(recents[i].id);
+                        _openMobileDetail(context, recents[i]);
+                      },
+                    ),
+                  const SizedBox(height: 12),
+                ],
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Tìm kiếm gần đây',
+                        style: TextStyle(
+                          color: p.muted,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (queries.isNotEmpty)
+                        GestureDetector(
+                          onTap: () => ctrl.clearRecentSearches(),
+                          child: Text(
+                            'Xoá lịch sử',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        )
+                      else if (recents.isEmpty)
+                        GestureDetector(
+                          onTap: () => _searchFocusNode.unfocus(),
+                          child: Text(
+                            'Đóng',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (queries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Text(
+                      'Gõ tên, chữ cái viết tắt (tth, nmq) hoặc 4 số cuối.',
+                      style: TextStyle(color: p.muted, fontSize: 13),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final q in queries)
+                        GestureDetector(
+                          onTap: () {
+                            _searchCtrl.text = q;
+                            _searchCtrl.selection = TextSelection.collapsed(
+                              offset: q.length,
+                            );
+                            ctrl.setSearchQuery(q);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.card,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  CupertinoIcons.clock,
+                                  size: 13,
+                                  color: p.muted,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  q,
+                                  style: TextStyle(
+                                    color: p.text,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final hits = ctrl.rankedSearchResults(domainOnly: _mobileTabIndex == 1);
+    if (hits.isEmpty) {
+      return SafeArea(
+        bottom: false,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Không tìm thấy "$query"',
+              style: TextStyle(color: p.muted, fontSize: 14),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // reverse: true puts index 0 (exact/highest-ranked match) at the VERY BOTTOM
+    // right above the search bar, and stays anchored there even when the
+    // soft keyboard is dismissed.
+    return SafeArea(
+      bottom: false,
+      child: ListView.builder(
+        reverse: true,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        itemExtent: ContactController.rowHeightFor(scaler),
+        itemCount: hits.length,
+        itemBuilder: (context, index) {
+          final c = hits[index];
+          return _MobileFlatContactRow(
+            contact: c,
+            controller: ctrl,
+            isFavorite: ctrl.isFavorite(c.id),
+            isFirstInGroup: index == hits.length - 1,
+            isLastInGroup: index == 0,
+            onTap: () {
+              ctrl.recordRecentSearch(query);
+              ctrl.recordRecentContact(c.id);
+              _openMobileDetail(context, c);
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -938,6 +1171,7 @@ class _HomeScreenState extends State<HomeScreen> {
 class _MobileFlatContactRow extends StatelessWidget {
   const _MobileFlatContactRow({
     required this.contact,
+    required this.controller,
     required this.isFavorite,
     required this.isFirstInGroup,
     required this.isLastInGroup,
@@ -945,10 +1179,38 @@ class _MobileFlatContactRow extends StatelessWidget {
   });
 
   final AppContact contact;
+  final ContactController controller;
   final bool isFavorite;
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final VoidCallback onTap;
+
+  void _runSwipeAction(BuildContext context, String action) {
+    final phone = contact.phoneNumber ?? '';
+    switch (action) {
+      case 'call':
+        if (phone.isNotEmpty) {
+          controller.recordRecentContact(contact.id);
+          OttLauncher.callPhone(
+            phone,
+            simIndex: controller.defaultSimIndex,
+            direct: controller.directCallEnabled,
+          );
+        }
+      case 'zalo':
+        if (phone.isNotEmpty) {
+          controller.recordRecentContact(contact.id);
+          OttLauncher.openZalo(phone);
+        }
+      case 'whatsapp':
+        if (phone.isNotEmpty) {
+          controller.recordRecentContact(contact.id);
+          OttLauncher.openWhatsApp(phone);
+        }
+      case 'favorite':
+        controller.toggleFavorite(contact.id);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -958,7 +1220,71 @@ class _MobileFlatContactRow extends StatelessWidget {
       bottom: isLastInGroup ? const Radius.circular(14) : Radius.zero,
     );
 
-    return GestureDetector(
+    final rightLabel = switch (controller.swipeRightAction) {
+      'zalo' => 'Nhắn Zalo',
+      'whatsapp' => 'WhatsApp',
+      _ => 'Gọi điện',
+    };
+    final rightColor = switch (controller.swipeRightAction) {
+      'zalo' => const Color(0xFF0068FF),
+      'whatsapp' => const Color(0xFF25D366),
+      _ => const Color(0xFF34C759),
+    };
+    final leftLabel =
+        controller.swipeLeftAction == 'zalo' ? 'Nhắn Zalo' : 'Ghim VIP ★';
+    final leftColor = controller.swipeLeftAction == 'zalo'
+        ? const Color(0xFF0068FF)
+        : const Color(0xFFFF9500);
+
+    return Dismissible(
+      key: ValueKey('swipe_${contact.id}'),
+      dismissThresholds: const {
+        DismissDirection.startToEnd: 0.25,
+        DismissDirection.endToStart: 0.25,
+      },
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.startToEnd) {
+          _runSwipeAction(context, controller.swipeRightAction);
+        } else {
+          _runSwipeAction(context, controller.swipeLeftAction);
+        }
+        return false;
+      },
+      background: DecoratedBox(
+        decoration: BoxDecoration(color: rightColor, borderRadius: radius),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16),
+            child: Text(
+              rightLabel,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+      secondaryBackground: DecoratedBox(
+        decoration: BoxDecoration(color: leftColor, borderRadius: radius),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Text(
+              leftLabel,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+      child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: DecoratedBox(
@@ -1032,16 +1358,41 @@ class _MobileFlatContactRow extends StatelessWidget {
                 if (contact.phoneNumber != null &&
                     contact.phoneNumber!.isNotEmpty)
                   AppleQuickOttBar(
-                    onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
-                    onCallLongPress: () => OttLauncher.showSimPickerAndCall(context, contact.phoneNumber!),
-                    onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
-                    onWhatsApp: () =>
-                        OttLauncher.openWhatsApp(contact.phoneNumber!),
+                    onCall: () {
+                      if (controller.searchQuery.isNotEmpty) {
+                        controller.recordRecentSearch(controller.searchQuery);
+                      }
+                      controller.recordRecentContact(contact.id);
+                      OttLauncher.callPhone(
+                        contact.phoneNumber!,
+                        simIndex: controller.defaultSimIndex,
+                        direct: controller.directCallEnabled,
+                      );
+                    },
+                    onCallLongPress: () => OttLauncher.showSimPickerAndCall(
+                      context,
+                      contact.phoneNumber!,
+                    ),
+                    onZalo: () {
+                      if (controller.searchQuery.isNotEmpty) {
+                        controller.recordRecentSearch(controller.searchQuery);
+                      }
+                      controller.recordRecentContact(contact.id);
+                      OttLauncher.openZalo(contact.phoneNumber!);
+                    },
+                    onWhatsApp: () {
+                      if (controller.searchQuery.isNotEmpty) {
+                        controller.recordRecentSearch(controller.searchQuery);
+                      }
+                      controller.recordRecentContact(contact.id);
+                      OttLauncher.openWhatsApp(contact.phoneNumber!);
+                    },
                   ),
               ],
             ),
           ),
         ),
+      ),
       ),
     );
   }
