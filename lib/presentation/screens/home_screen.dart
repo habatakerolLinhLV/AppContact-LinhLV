@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
@@ -45,6 +46,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String? _activeIndexLetter;
   final GlobalKey _listSliverKey = GlobalKey();
+  Timer? _warningTimer;
+  String? _lastShownWarning;
+  bool _warningVisible = false;
 
   @override
   void initState() {
@@ -69,6 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _warningTimer?.cancel();
     _searchCtrl.dispose();
     _mobileScrollCtrl.dispose();
     super.dispose();
@@ -118,26 +123,81 @@ class _HomeScreenState extends State<HomeScreen> {
             ? _buildDesktopLayout(context)
             : _buildMobileLayout(context, searchBar!);
         final warning = widget.controller.syncWarning;
-        if (warning == null) return layout;
-        final colors = Theme.of(context).colorScheme;
-        return Column(
+        if (warning != null && warning != _lastShownWarning) {
+          _lastShownWarning = warning;
+          _warningVisible = true;
+          _warningTimer?.cancel();
+          _warningTimer = Timer(const Duration(seconds: 3), () {
+            if (mounted) setState(() => _warningVisible = false);
+          });
+        } else if (warning == null && _lastShownWarning != null) {
+          _lastShownWarning = null;
+          _warningVisible = false;
+          _warningTimer?.cancel();
+        }
+        if (!_warningVisible || warning == null) return layout;
+        final p = ApplePalette.of(context);
+        return Stack(
           children: [
-            Expanded(child: layout),
-            Material(
-              color: colors.secondaryContainer,
-              child: SafeArea(
-                top: false,
-                child: Semantics(
-                  liveRegion: true,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    child: Center(
-                      child: Text(
-                        warning,
-                        style: TextStyle(color: colors.onSecondaryContainer),
+            layout,
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 74 + MediaQuery.paddingOf(context).bottom,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _warningVisible = false),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.elevated.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: p.border, width: 0.7),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x22000000),
+                            blurRadius: 18,
+                            offset: Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFF9500),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              warning,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.text,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            CupertinoIcons.xmark,
+                            size: 13,
+                            color: p.muted,
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -238,7 +298,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   minimumSize: const Size(0, 32),
                   onPressed: () => showAccountSignInSheet(context, ctrl),
                   child: Text(
-                    ctrl.session.hasAnyDomain
+                    (ctrl.session.hasAnyDomain || ctrl.isGoogleConnected || ctrl.isMicrosoftConnected)
                         ? 'Tài khoản'
                         : 'Đăng nhập Domain',
                     style: const TextStyle(fontSize: 12),
@@ -337,7 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   child: list.isEmpty
                       ? _EmptyContactsView(
-                          hasDomain: ctrl.session.hasAnyDomain,
+                          hasDomain: (ctrl.session.hasAnyDomain || ctrl.isGoogleConnected || ctrl.isMicrosoftConnected),
                           onSignIn: () => showAccountSignInSheet(context, ctrl),
                         )
                       : ListView.builder(
@@ -423,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final favorites = ctrl.searchQuery.isEmpty
         ? ctrl.favoriteContacts
         : const <AppContact>[];
-    final showBanner = !ctrl.session.hasAnyDomain && ctrl.searchQuery.isEmpty;
+    final showBanner = !(ctrl.session.hasAnyDomain || ctrl.isGoogleConnected || ctrl.isMicrosoftConnected) && ctrl.searchQuery.isEmpty;
     final showFavorites = favorites.isNotEmpty;
 
     final scaler = MediaQuery.textScalerOf(context);
@@ -704,7 +764,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       SliverFillRemaining(
                         hasScrollBody: false,
                         child: _EmptyContactsView(
-                          hasDomain: ctrl.session.hasAnyDomain,
+                          hasDomain: (ctrl.session.hasAnyDomain || ctrl.isGoogleConnected || ctrl.isMicrosoftConnected),
                           onSignIn: () => showAccountSignInSheet(context, ctrl),
                         ),
                       )
@@ -973,6 +1033,7 @@ class _MobileFlatContactRow extends StatelessWidget {
                     contact.phoneNumber!.isNotEmpty)
                   AppleQuickOttBar(
                     onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
+                    onCallLongPress: () => OttLauncher.showSimPickerAndCall(context, contact.phoneNumber!),
                     onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
                     onWhatsApp: () =>
                         OttLauncher.openWhatsApp(contact.phoneNumber!),
@@ -1068,6 +1129,7 @@ class _DesktopContactRow extends StatelessWidget {
                 AppleQuickOttBar(
                   onSelectedBlueBackground: selected,
                   onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
+                    onCallLongPress: () => OttLauncher.showSimPickerAndCall(context, contact.phoneNumber!),
                   onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
                   onWhatsApp: () =>
                       OttLauncher.openWhatsApp(contact.phoneNumber!),

@@ -45,9 +45,10 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await _createSnapshots(db);
+        await _createSnapshotChunks(db);
         await db.execute('''
           CREATE TABLE contacts (
             id TEXT PRIMARY KEY,
@@ -88,32 +89,64 @@ class AppDatabase {
           await db.execute('ALTER TABLE contacts ADD COLUMN phones_json TEXT');
           await db.execute('ALTER TABLE contacts ADD COLUMN emails_json TEXT');
         }
+        if (oldVersion < 6) {
+          await _createSnapshotChunks(db);
+        }
       },
     );
   }
 
   static Future<void> _createSnapshots(DatabaseExecutor db) => db.execute(
-    'CREATE TABLE contact_source_snapshot (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS contact_source_snapshot (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)',
   );
+
+  static Future<void> _createSnapshotChunks(DatabaseExecutor db) => db.execute(
+    'CREATE TABLE IF NOT EXISTS contact_source_snapshot_chunks (chunk_key TEXT PRIMARY KEY, source_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, payload TEXT NOT NULL)',
+  );
+
+  static const int _snapshotChunkSize = 400;
 
   // No row means a pre-upgrade cache still lacks unmerged source records.
   Future<Map<String, List<AppContact>>?> readSourceSnapshots() async {
     final db = await database;
-    final rows = await db.query('contact_source_snapshot', where: 'id = 1');
-    if (rows.isEmpty) return null;
-    final data =
-        jsonDecode(rows.single['payload'] as String) as Map<String, dynamic>;
-    return data.map(
-      (key, value) => MapEntry(
-        key,
-        (value as List)
-            .map(
-              (row) =>
-                  AppContact.fromMap(Map<String, Object?>.from(row as Map)),
-            )
-            .toList(),
-      ),
+    final chunkRows = await db.query(
+      'contact_source_snapshot_chunks',
+      orderBy: 'source_key ASC, chunk_index ASC',
     );
+    if (chunkRows.isNotEmpty) {
+      final result = <String, List<AppContact>>{};
+      for (final row in chunkRows) {
+        final sourceKey = row['source_key'] as String;
+        final decoded = jsonDecode(row['payload'] as String) as List;
+        final items = decoded
+            .map((e) => AppContact.fromMap(Map<String, Object?>.from(e as Map)))
+            .toList();
+        result.putIfAbsent(sourceKey, () => []).addAll(items);
+      }
+      return result;
+    }
+
+    // Legacy single-row fallback (wrapped in try/catch in case an existing row
+    // exceeded Android's 2MB SQLite CursorWindow limit).
+    try {
+      final rows = await db.query('contact_source_snapshot', where: 'id = 1');
+      if (rows.isEmpty) return null;
+      final data =
+          jsonDecode(rows.single['payload'] as String) as Map<String, dynamic>;
+      return data.map(
+        (key, value) => MapEntry(
+          key,
+          (value as List)
+              .map(
+                (row) =>
+                    AppContact.fromMap(Map<String, Object?>.from(row as Map)),
+              )
+              .toList(),
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<AppContact>> getAllContacts() async {
@@ -184,15 +217,39 @@ class AppDatabase {
       }
       await batch.commit(noResult: true);
       if (snapshots != null) {
-        await txn.insert('contact_source_snapshot', {
-          'id': 1,
-          'payload': jsonEncode(
-            snapshots.map(
-              (key, value) =>
-                  MapEntry(key, value.map((item) => item.toMap()).toList()),
-            ),
-          ),
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        await txn.delete('contact_source_snapshot');
+        await txn.delete('contact_source_snapshot_chunks');
+        final snapBatch = txn.batch();
+        for (final entry in snapshots.entries) {
+          final list = entry.value;
+          if (list.isEmpty) {
+            snapBatch.insert('contact_source_snapshot_chunks', {
+              'chunk_key': '${entry.key}#0',
+              'source_key': entry.key,
+              'chunk_index': 0,
+              'payload': '[]',
+            });
+            continue;
+          }
+          var chunkIdx = 0;
+          for (var i = 0; i < list.length; i += _snapshotChunkSize) {
+            final end = (i + _snapshotChunkSize < list.length)
+                ? i + _snapshotChunkSize
+                : list.length;
+            final chunkMaps = list
+                .sublist(i, end)
+                .map((item) => item.toMap())
+                .toList();
+            snapBatch.insert('contact_source_snapshot_chunks', {
+              'chunk_key': '${entry.key}#$chunkIdx',
+              'source_key': entry.key,
+              'chunk_index': chunkIdx,
+              'payload': jsonEncode(chunkMaps),
+            });
+            chunkIdx++;
+          }
+        }
+        await snapBatch.commit(noResult: true);
       }
     });
   }

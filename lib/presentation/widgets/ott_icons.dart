@@ -155,12 +155,14 @@ class AppleQuickOttBar extends StatelessWidget {
   const AppleQuickOttBar({
     super.key,
     required this.onCall,
+    this.onCallLongPress,
     required this.onZalo,
     required this.onWhatsApp,
     this.onSelectedBlueBackground = false,
   });
 
   final VoidCallback onCall;
+  final VoidCallback? onCallLongPress;
   final VoidCallback onZalo;
   final VoidCallback onWhatsApp;
   final bool onSelectedBlueBackground;
@@ -199,6 +201,7 @@ class AppleQuickOttBar extends StatelessWidget {
         _LightPill(
           bg: callBg,
           onTap: onCall,
+          onLongPress: onCallLongPress,
           child: Icon(CupertinoIcons.phone_fill, size: 14, color: callFg),
         ),
         const SizedBox(width: 6),
@@ -226,11 +229,13 @@ class _LightPill extends StatelessWidget {
   const _LightPill({
     required this.bg,
     required this.onTap,
+    this.onLongPress,
     required this.child,
   });
 
   final Color bg;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final Widget child;
 
   @override
@@ -238,6 +243,7 @@ class _LightPill extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: DecoratedBox(
         decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
         child: SizedBox(width: 30, height: 30, child: Center(child: child)),

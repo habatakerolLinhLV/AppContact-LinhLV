@@ -329,13 +329,21 @@ class _DialPadState extends State<DialPad> {
                           onPressed: value.isEmpty ? () => change('+') : null,
                           icon: const Icon(Icons.add),
                         ),
-                        IconButton.filled(
-                          style: IconButton.styleFrom(
-                            backgroundColor: valid ? Colors.green : null,
-                            minimumSize: const Size.square(54),
+                        GestureDetector(
+                          onLongPress: valid
+                              ? () => OttLauncher.showSimPickerAndCall(
+                                    context,
+                                    value,
+                                  )
+                              : null,
+                          child: IconButton.filled(
+                            style: IconButton.styleFrom(
+                              backgroundColor: valid ? Colors.green : null,
+                              minimumSize: const Size.square(54),
+                            ),
+                            onPressed: valid ? () => call(value) : null,
+                            icon: const Icon(Icons.phone),
                           ),
-                          onPressed: valid ? () => call(value) : null,
-                          icon: const Icon(Icons.phone),
                         ),
                         IconButton(
                           tooltip: 'Xóa',

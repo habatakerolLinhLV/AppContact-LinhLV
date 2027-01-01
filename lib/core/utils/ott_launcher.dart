@@ -1,10 +1,17 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/models/contact_model.dart';
+
+class SimSlotInfo {
+  const SimSlotInfo({required this.index, required this.label});
+  final int index;
+  final String label;
+}
 
 /// Launches native Phone, SMS, Mail, Zalo, and WhatsApp deep links
 /// with automatic Vietnamese phone number normalization and direct native app routing.
@@ -29,10 +36,73 @@ class OttLauncher {
     return digits;
   }
 
-  static Future<bool> callPhone(String phone) async {
+  /// Calls immediately on Android via `ACTION_CALL` (falls back to `tel:` dialer
+  /// if permission is denied or on iOS/macOS/Desktop). Optionally targets a specific
+  /// SIM slot (`simIndex`) on Dual SIM phones.
+  static Future<bool> callPhone(String phone, {int? simIndex}) async {
     HapticFeedback.mediumImpact();
     final cleaned = phone.replaceAll(RegExp(r'\s+'), '');
+    if (cleaned.isEmpty) return false;
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final ok = await _channel.invokeMethod<bool>('callDirect', {
+          'phone': cleaned,
+          if (simIndex != null) 'simIndex': simIndex,
+        });
+        if (ok == true) return true;
+      } catch (_) {}
+    }
     return launchUrl(Uri(scheme: 'tel', path: cleaned));
+  }
+
+  static Future<List<SimSlotInfo>> getAvailableSims() async {
+    if (kIsWeb || !Platform.isAndroid) return const [];
+    try {
+      final raw =
+          await _channel.invokeListMethod<dynamic>('getAvailableSims') ?? [];
+      return raw.map((item) {
+        final m = Map<String, dynamic>.from(item as Map);
+        return SimSlotInfo(
+          index: (m['index'] as num?)?.toInt() ?? 0,
+          label: (m['label'] as String?) ?? 'SIM',
+        );
+      }).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Long-press handler for Dual SIM phones: shows an Apple-style CupertinoActionSheet
+  /// to pick SIM 1 / SIM 2, or places the call directly if single-SIM.
+  static Future<bool> showSimPickerAndCall(
+    BuildContext context,
+    String phone,
+  ) async {
+    final sims = await getAvailableSims();
+    if (sims.length < 2 || !context.mounted) {
+      return callPhone(phone);
+    }
+    HapticFeedback.selectionClick();
+    final selected = await showCupertinoModalPopup<int?>(
+      context: context,
+      builder: (sheet) => CupertinoActionSheet(
+        title: Text(phone),
+        message: const Text('Chọn đường dây gọi (2 SIM)'),
+        actions: [
+          for (final sim in sims)
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(sheet, sim.index),
+              child: Text('Gọi bằng ${sim.label}'),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(sheet, -1),
+          child: const Text('Huỷ'),
+        ),
+      ),
+    );
+    if (selected == null || selected < 0) return false;
+    return callPhone(phone, simIndex: selected);
   }
 
   static Future<bool> sendSms(String phone) async {

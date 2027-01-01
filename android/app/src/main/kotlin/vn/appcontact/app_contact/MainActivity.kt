@@ -1,10 +1,13 @@
 package vn.appcontact.app_contact
 
+import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +18,9 @@ import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.Settings
+import android.telecom.TelecomManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,7 +29,13 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val pickFileRequestCode = 4301
+    private val callPermissionRequestCode = 4302
+    private val simListPermissionRequestCode = 4303
     private var pendingFileResult: MethodChannel.Result? = null
+    private var pendingCallPhone: String? = null
+    private var pendingCallSimIndex: Int? = null
+    private var pendingCallResult: MethodChannel.Result? = null
+    private var pendingSimListResult: MethodChannel.Result? = null
 
     private var accountsChannel: MethodChannel? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -97,6 +109,38 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                         startActivityForResult(intent, pickFileRequestCode)
+                    }
+                    "callDirect" -> {
+                        val phone = call.argument<String>("phone") ?: ""
+                        val simIndex = call.argument<Int>("simIndex")
+                        if (phone.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(placeDirectCall(phone, simIndex))
+                        } else {
+                            pendingCallPhone = phone
+                            pendingCallSimIndex = simIndex
+                            pendingCallResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.CALL_PHONE),
+                                callPermissionRequestCode
+                            )
+                        }
+                    }
+                    "getAvailableSims" -> {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(readAvailableSims())
+                        } else {
+                            pendingSimListResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.READ_PHONE_STATE),
+                                simListPermissionRequestCode
+                            )
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -376,6 +420,80 @@ class MainActivity : FlutterActivity() {
                 cb.success(text)
             } catch (e: Exception) {
                 cb.error("READ_ERROR", e.message, null)
+            }
+        }
+    }
+
+    private fun placeDirectCall(phone: String, simIndex: Int?): Boolean {
+        val uri = Uri.parse("tel:${Uri.encode(phone)}")
+        return try {
+            val intent = Intent(Intent.ACTION_CALL, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (simIndex != null &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+            ) {
+                val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                val handles = tm?.callCapablePhoneAccounts
+                if (handles != null && simIndex in handles.indices) {
+                    intent.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handles[simIndex])
+                }
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            startSafely(Intent(Intent.ACTION_DIAL, uri))
+        }
+    }
+
+    private fun readAvailableSims(): List<Map<String, Any>> {
+        return try {
+            val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return emptyList()
+            val handles = tm.callCapablePhoneAccounts
+            handles.mapIndexed { idx, handle ->
+                val rawLabel = try {
+                    tm.getPhoneAccount(handle)?.label?.toString()?.trim()
+                } catch (_: Exception) {
+                    null
+                }
+                val label = if (!rawLabel.isNullOrEmpty()) "SIM ${idx + 1} · $rawLabel" else "SIM ${idx + 1}"
+                mapOf("index" to idx, "label" to label)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            callPermissionRequestCode -> {
+                val cb = pendingCallResult
+                val phone = pendingCallPhone
+                val simIndex = pendingCallSimIndex
+                pendingCallResult = null
+                pendingCallPhone = null
+                pendingCallSimIndex = null
+                if (cb == null || phone.isNullOrEmpty()) return
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    cb.success(placeDirectCall(phone, simIndex))
+                } else {
+                    // Fallback to system dialer if user declined CALL_PHONE
+                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}"))
+                    cb.success(startSafely(dialIntent))
+                }
+            }
+            simListPermissionRequestCode -> {
+                val cb = pendingSimListResult
+                pendingSimListResult = null
+                if (cb == null) return
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                cb.success(if (granted) readAvailableSims() else emptyList<Map<String, Any>>())
             }
         }
     }

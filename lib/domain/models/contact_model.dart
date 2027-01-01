@@ -109,6 +109,7 @@ class AppContact {
   late final LinearGradient avatarGradient = _computeGradient(avatarColor);
   late final String groupLetter = _computeGroupLetter(displayName);
   late final String subtitle = _computeSubtitle(
+    displayName,
     jobTitle,
     department,
     phoneNumber,
@@ -272,6 +273,7 @@ class AppContact {
   }
 
   static String _computeSubtitle(
+    String displayName,
     String? jobTitle,
     String? department,
     String? phone,
@@ -283,7 +285,8 @@ class AppContact {
       }
       return department;
     }
-    return phone ?? email ?? '';
+    final fallback = phone ?? email ?? '';
+    return fallback == displayName ? '' : fallback;
   }
 
   AppContact copyWith({

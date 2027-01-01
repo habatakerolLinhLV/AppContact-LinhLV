@@ -121,6 +121,13 @@ class AndroidAccountsBridge {
         final company = _clean(m['company']);
         final title = _clean(m['title']);
         final dept = _clean(m['department']);
+        if (phones.isEmpty &&
+            emails.isEmpty &&
+            company == null &&
+            title == null &&
+            dept == null) {
+          continue;
+        }
         final name = _clean(m['name']) ??
             phones.firstOrNull ??
             emails.firstOrNull;
