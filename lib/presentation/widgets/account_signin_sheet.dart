@@ -367,149 +367,87 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 10),
 
-                  // 1-Tap vCard / CSV File Import (Ideal for strict bank tenants like Error 53003)
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: p.background,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFF9500).withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.doc_text_fill,
-                            color: Color(0xFFFF9500),
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Nhập danh bạ từ file (.vcf / .csv)',
-                                style: TextStyle(
-                                  color: p.text,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Xuất từ Outlook / Excel / iCloud — dùng offline ngay',
-                                style: TextStyle(color: p.muted, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        CupertinoButton(
+                  // 1-Tap Import File & Check Update side-by-side
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoButton(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                            horizontal: 10,
+                            vertical: 12,
                           ),
-                          color: p.elevated,
-                          minimumSize: const Size(0, 32),
+                          color: p.background,
+                          borderRadius: BorderRadius.circular(14),
                           onPressed: _importingFile ? null : _handleImportFile,
                           child: _importingFile
                               ? const CupertinoActivityIndicator(radius: 8)
                               : Text(
-                                  'Chọn file',
+                                  'Nhập .vcf / .csv',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: p.blue,
-                                    fontSize: 12,
+                                    color: p.text,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          color: p.background,
+                          borderRadius: BorderRadius.circular(14),
+                          onPressed:
+                              _checkingUpdate ? null : _checkForUpdateNow,
+                          child: _checkingUpdate
+                              ? const CupertinoActivityIndicator(radius: 8)
+                              : Text(
+                                  'Cập nhật (v${UpdateService.currentVersion})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.blue,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
-                  // Software Update Card
+                  // Compact 1-line Auto-Check Toggle
                   Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: p.background,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: p.border),
+                      border: Border.all(color: p.border, width: 0.5),
                     ),
-                    child: Column(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Cập nhật phần mềm (v${UpdateService.currentVersion})',
-                                    style: TextStyle(
-                                      color: p.text,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Kiểm tra & cài bản mới tự động theo lựa chọn',
-                                    style: TextStyle(color: p.muted, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            CupertinoButton(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              color: p.elevated,
-                              minimumSize: const Size(0, 32),
-                              onPressed:
-                                  _checkingUpdate ? null : _checkForUpdateNow,
-                              child: _checkingUpdate
-                                  ? const CupertinoActivityIndicator(radius: 8)
-                                  : Text(
-                                      'Kiểm tra',
-                                      style: TextStyle(
-                                        color: p.blue,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                            ),
-                          ],
+                        Text(
+                          'Tự kiểm tra cập nhật khi mở app',
+                          style: TextStyle(color: p.text, fontSize: 13),
                         ),
-                        const SizedBox(height: 10),
-                        Divider(height: 1, color: p.border),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Tự động kiểm tra bản mới khi mở app',
-                              style: TextStyle(color: p.text, fontSize: 13),
-                            ),
-                            CupertinoSwitch(
-                              value: _autoCheckUpdate,
-                              activeTrackColor: p.blue,
-                              onChanged: (val) async {
-                                setState(() => _autoCheckUpdate = val);
-                                await UpdateService.instance
-                                    .setAutoCheckEnabled(val);
-                              },
-                            ),
-                          ],
+                        CupertinoSwitch(
+                          value: _autoCheckUpdate,
+                          activeTrackColor: p.blue,
+                          onChanged: (val) async {
+                            setState(() => _autoCheckUpdate = val);
+                            await UpdateService.instance
+                                .setAutoCheckEnabled(val);
+                          },
                         ),
                       ],
                     ),

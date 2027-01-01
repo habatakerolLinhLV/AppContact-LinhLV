@@ -42,6 +42,24 @@ class MainActivity : FlutterActivity() {
                             result.error("INSTALL_ERROR", e.message, null)
                         }
                     }
+                    "openZaloDirect" -> {
+                        val phone = call.argument<String>("phone") ?: ""
+                        if (phone.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val zaloUri = android.net.Uri.parse("https://zalo.me/$phone")
+                            val intent = Intent(Intent.ACTION_VIEW, zaloUri).apply {
+                                setPackage("com.zing.zalo")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
                     "pickContactFile" -> {
                         pendingFileResult = result
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {

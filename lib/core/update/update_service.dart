@@ -28,8 +28,10 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '4.3.0';
+  static const String currentVersion = '4.4.0';
   static const String releasesRepo = 'habatakerolLinhLV/app_contact_releases';
+  static const String updateJsonUrl =
+      'https://raw.githubusercontent.com/$releasesRepo/main/update.json';
   static const String latestReleaseApi =
       'https://api.github.com/repos/$releasesRepo/releases/latest';
 
@@ -78,8 +80,41 @@ class UpdateService {
         .toList();
   }
 
-  /// Checks GitHub Releases for a newer version. Returns `null` if already latest.
+  /// Checks `update.json` (for direct in-app APK download with % progress) first,
+  /// falling back to GitHub Releases API. Returns `null` if already up to date.
   Future<AppUpdateInfo?> checkForUpdate() async {
+    try {
+      final jsonResp = await _dio.get(
+        updateJsonUrl,
+        options: Options(responseType: ResponseType.json),
+      );
+      final data = jsonResp.data is Map
+          ? Map<String, dynamic>.from(jsonResp.data as Map)
+          : null;
+      if (data != null) {
+        final version = (data['version'] as String? ?? '').trim();
+        final apkUrl = (data['android_apk_url'] as String? ?? '').trim();
+        if (version.isNotEmpty) {
+          if (!isNewerVersion(currentVersion, version)) return null;
+          final releaseUrl =
+              'https://github.com/$releasesRepo/releases/latest';
+          return AppUpdateInfo(
+            latestVersion: version.startsWith('v') ? version : 'v$version',
+            releaseNotes: (data['notes'] as String? ?? '').trim().isEmpty
+                ? 'Cải thiện hiệu năng, độ ổn định và tính năng mới cho AppContact.'
+                : (data['notes'] as String).trim(),
+            downloadUrl: (!kIsWeb && Platform.isAndroid && apkUrl.isNotEmpty)
+                ? apkUrl
+                : releaseUrl,
+            releasePageUrl: releaseUrl,
+            assetName: 'AppContact-v$version-arm64.apk',
+          );
+        }
+      }
+    } catch (_) {
+      // Fall back to GitHub Releases API below
+    }
+
     final resp = await _dio.get(latestReleaseApi);
     final data = Map<String, dynamic>.from(resp.data as Map);
 

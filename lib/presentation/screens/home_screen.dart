@@ -512,7 +512,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Padding(
                           padding: const EdgeInsets.only(left: 4, bottom: 8),
                           child: Text(
-                            'GHIM YÊU THÍCH',
+                            'GHIM · CHẠM GỌI NGAY',
                             style: TextStyle(
                               color: p.muted,
                               fontSize: 11,
@@ -533,8 +533,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             itemBuilder: (context, idx) {
                               final fav = favorites[idx];
                               return GestureDetector(
-                                onTap: () => _openMobileDetail(context, fav),
-                                onLongPress: () => ctrl.callContact(fav),
+                                onTap: () => ctrl.callContact(fav),
+                                onLongPress: () =>
+                                    _openMobileDetail(context, fav),
                                 child: SizedBox(
                                   width: 62,
                                   child: Column(
@@ -932,8 +933,16 @@ class _MobileContactDetailPage extends StatelessWidget {
           backgroundColor: p.background,
           appBar: CupertinoNavigationBar(
             backgroundColor: p.card,
-            middle: const Text('Chi tiết liên hệ'),
+            middle: const Text('Chi tiết'),
             previousPageTitle: 'Danh bạ',
+            trailing: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => controller.toggleFavorite(contact.id),
+              child: Text(
+                controller.isFavorite(contact.id) ? 'Bỏ ghim' : 'Ghim',
+                style: TextStyle(color: p.blue, fontSize: 15),
+              ),
+            ),
           ),
           body: ContactDetailView(
             contact: contact,

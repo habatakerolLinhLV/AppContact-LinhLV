@@ -115,22 +115,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(ctrl.filteredContacts().isNotEmpty, isTrue);
 
-    // 5. Open Contact Detail & test Apple "nhắn tin ▾" action sheet
+    // 5. Open Contact Detail & verify 4 direct 1-tap actions (Gọi, Zalo, WhatsApp, Mail)
     final firstContact = ctrl.filteredContacts().first;
     await tester.tap(find.text(firstContact.displayName));
     await tester.pumpAndSettle();
-    expect(find.text('nhắn tin ▾'), findsOneWidget);
+    expect(find.text('Gọi'), findsOneWidget);
     expect(find.text('Zalo'), findsWidgets);
     expect(find.text('WhatsApp'), findsWidgets);
+    expect(find.text('Mail'), findsOneWidget);
+    expect(find.text('Ghim'), findsOneWidget);
 
-    await tester.tap(find.text('nhắn tin ▾'));
+    // 6. Test 1-tap Ghim VIP toggle
+    await tester.tap(find.text('Ghim'));
     await tester.pumpAndSettle();
-    expect(find.text('Chọn ứng dụng nhắn tin'), findsOneWidget);
-    expect(find.text('Tin nhắn (SMS)'), findsOneWidget);
-
-    // Close sheet & return
-    await tester.tap(find.text('Hủy'));
-    await tester.pumpAndSettle();
+    expect(find.text('Bỏ ghim'), findsOneWidget);
 
     ctrl.dispose();
   });

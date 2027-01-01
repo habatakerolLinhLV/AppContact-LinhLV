@@ -1,11 +1,16 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/models/contact_model.dart';
 
 /// Launches native Phone, SMS, Mail, Zalo, and WhatsApp deep links
-/// with automatic Vietnamese phone number normalization.
+/// with automatic Vietnamese phone number normalization and direct native app routing.
 class OttLauncher {
+  static const _channel = MethodChannel('app_contact/updater');
+
   /// Normalizes Vietnamese phone to local format `0xxxxxxxxx` for Zalo (`zalo.me/0...`).
   static String toZaloPhone(String raw) {
     var digits = raw.replaceAll(RegExp(r'[^\d]'), '');
@@ -41,20 +46,46 @@ class OttLauncher {
     return launchUrl(Uri(scheme: 'mailto', path: email.trim()));
   }
 
+  /// Opens Zalo app directly (targeting `com.zing.zalo` on Android) instead of webview,
+  /// and copies the normalized number to clipboard for instant fallback if user hid phone search.
   static Future<bool> openZalo(String phone) async {
     HapticFeedback.lightImpact();
     final zaloNumber = toZaloPhone(phone);
     if (zaloNumber.isEmpty) return false;
+
+    // Copy phone number silently so user can paste immediately if recipient disabled phone lookup
+    Clipboard.setData(ClipboardData(text: zaloNumber));
+
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final opened = await _channel.invokeMethod<bool>(
+          'openZaloDirect',
+          {'phone': zaloNumber},
+        );
+        if (opened == true) return true;
+      } catch (_) {}
+    }
+
     final uri = Uri.parse('https://zalo.me/$zaloNumber');
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  /// Opens native WhatsApp app directly via `whatsapp://send?phone=...`,
+  /// falling back to `https://wa.me/...` if needed.
   static Future<bool> openWhatsApp(String phone) async {
     HapticFeedback.lightImpact();
     final waNumber = toWhatsAppPhone(phone);
     if (waNumber.isEmpty) return false;
-    final uri = Uri.parse('https://wa.me/$waNumber');
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
+
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final nativeUri = Uri.parse('whatsapp://send?phone=$waNumber');
+      if (await launchUrl(nativeUri, mode: LaunchMode.externalApplication)) {
+        return true;
+      }
+    }
+
+    final webUri = Uri.parse('https://wa.me/$waNumber');
+    return launchUrl(webUri, mode: LaunchMode.externalApplication);
   }
 
   static String formatContactCardText(AppContact c) {
