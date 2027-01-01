@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/apple_theme.dart';
+import '../../core/update/update_service.dart';
 import '../../core/utils/ott_launcher.dart';
 import '../../domain/models/contact_model.dart';
 import '../controllers/contact_controller.dart';
@@ -10,6 +11,7 @@ import '../widgets/account_signin_sheet.dart';
 import '../widgets/contact_avatar.dart';
 import '../widgets/contact_detail_view.dart';
 import '../widgets/ott_icons.dart';
+import '../widgets/update_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -24,6 +26,27 @@ class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _mobileScrollCtrl = ScrollController();
   int _mobileTabIndex = 0; // 0 = Tất cả, 1 = Cơ quan
   String? _activeIndexLetter;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkUpdateSilently();
+  }
+
+  Future<void> _checkUpdateSilently() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    try {
+      final enabled = await UpdateService.instance.isAutoCheckEnabled();
+      if (!enabled || !mounted) return;
+      final info = await UpdateService.instance.checkForUpdate();
+      if (info != null && mounted) {
+        await showAppUpdateDialog(context, info);
+      }
+    } catch (_) {
+      // Silent background check never disrupts offline startup
+    }
+  }
 
   @override
   void dispose() {

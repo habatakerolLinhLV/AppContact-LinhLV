@@ -4,7 +4,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
 import '../../core/theme/apple_theme.dart';
+import '../../core/update/update_service.dart';
 import '../controllers/contact_controller.dart';
+import 'update_dialog.dart';
 
 Future<void> showAccountSignInSheet(
   BuildContext context,
@@ -29,6 +31,8 @@ class _AccountSignInSheet extends StatefulWidget {
 class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   bool _showOAuthSetup = false;
   bool _showCustomOidc = false;
+  bool _autoCheckUpdate = true;
+  bool _checkingUpdate = false;
 
   late final TextEditingController _workEmailCtrl;
   late final TextEditingController _googleClientCtrl;
@@ -55,6 +59,37 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     _customTokenCtrl = TextEditingController(text: cfg.customTokenEndpoint);
     _customApiCtrl = TextEditingController(text: cfg.customContactsApiUrl);
     _customClientCtrl = TextEditingController(text: cfg.customClientId);
+
+    UpdateService.instance.isAutoCheckEnabled().then((enabled) {
+      if (mounted) setState(() => _autoCheckUpdate = enabled);
+    });
+  }
+
+  Future<void> _checkForUpdateNow() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final info = await UpdateService.instance.checkForUpdate();
+      if (!mounted) return;
+      if (info != null) {
+        await showAppUpdateDialog(context, info);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Bạn đang dùng phiên bản mới nhất (v${UpdateService.currentVersion})',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Không thể kiểm tra cập nhật: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   @override
@@ -611,6 +646,86 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                       ),
                     ),
                   ],
+
+                  const SizedBox(height: 14),
+                  // Software Update Card
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: p.background,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Cập nhật phần mềm (v${UpdateService.currentVersion})',
+                                    style: TextStyle(
+                                      color: p.text,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Tải & cài đặt bản mới tự động theo lựa chọn',
+                                    style: TextStyle(color: p.muted, fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              color: p.elevated,
+                              minimumSize: const Size(0, 32),
+                              onPressed:
+                                  _checkingUpdate ? null : _checkForUpdateNow,
+                              child: _checkingUpdate
+                                  ? const CupertinoActivityIndicator(radius: 8)
+                                  : Text(
+                                      'Kiểm tra',
+                                      style: TextStyle(
+                                        color: p.blue,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Divider(height: 1, color: p.border),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Tự động kiểm tra bản mới khi mở app',
+                              style: TextStyle(color: p.text, fontSize: 13),
+                            ),
+                            CupertinoSwitch(
+                              value: _autoCheckUpdate,
+                              activeTrackColor: p.blue,
+                              onChanged: (val) async {
+                                setState(() => _autoCheckUpdate = val);
+                                await UpdateService.instance
+                                    .setAutoCheckEnabled(val);
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
 
                   const SizedBox(height: 10),
                   Center(

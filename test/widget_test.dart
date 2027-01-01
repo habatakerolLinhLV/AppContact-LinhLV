@@ -1,9 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:app_contact/core/update/update_service.dart';
 import 'package:app_contact/core/utils/ott_launcher.dart';
 import 'package:app_contact/data/repositories/contact_repository.dart';
 import 'package:app_contact/domain/models/contact_model.dart';
 
 void main() {
+  test('UpdateService compares semantic versions accurately', () {
+    expect(UpdateService.isNewerVersion('4.2.0', 'v4.3.0'), isTrue);
+    expect(UpdateService.isNewerVersion('4.2.0', 'v4.2.1'), isTrue);
+    expect(UpdateService.isNewerVersion('4.2.0', 'v5.0.0'), isTrue);
+    expect(UpdateService.isNewerVersion('4.2.0', 'v4.2.0'), isFalse);
+    expect(UpdateService.isNewerVersion('4.2.0', 'v4.1.9'), isFalse);
+  });
+
   test('Vietnamese diacritic removal, acronym, and 4-digit phone search', () {
     final c = AppContact(
       id: '1',
