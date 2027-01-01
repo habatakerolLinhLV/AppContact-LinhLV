@@ -7,6 +7,52 @@ import '../../core/auth/oauth_service.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../../domain/models/contact_model.dart';
 
+/// Flattened 1D list item so SliverList virtualizes EVERY individual row
+/// (critical when 40%+ of Vietnamese contacts start with "N" — Nguyễn!).
+sealed class ContactListEntry {
+  const ContactListEntry();
+}
+
+class ContactSectionHeaderEntry extends ContactListEntry {
+  const ContactSectionHeaderEntry(this.letter);
+  final String letter;
+}
+
+class ContactRowEntry extends ContactListEntry {
+  const ContactRowEntry({
+    required this.contact,
+    required this.isFirstInGroup,
+    required this.isLastInGroup,
+  });
+
+  final AppContact contact;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
+}
+
+class FlatContactView {
+  const FlatContactView({
+    required this.contacts,
+    required this.entries,
+    required this.letters,
+    required this.letterOffsets,
+  });
+
+  static const empty = FlatContactView(
+    contacts: [],
+    entries: [],
+    letters: [],
+    letterOffsets: {},
+  );
+
+  final List<AppContact> contacts;
+  final List<ContactListEntry> entries;
+  final List<String> letters;
+
+  /// Precomputed scroll pixel offset for every A-Z letter header for O(1) instant jump.
+  final Map<String, double> letterOffsets;
+}
+
 class ContactController extends ChangeNotifier {
   ContactController({
     ContactRepository? repository,
@@ -20,12 +66,23 @@ class ContactController extends ChangeNotifier {
   static const _kThemeMode = 'app_theme_mode';
   static const _kFavoriteIds = 'app_favorite_contact_ids';
 
+  // Fixed exact heights for O(1) A-Z jump & ultra-fast layout
+  static const double headerHeight = 32.0;
+  static const double rowHeight = 60.0;
+
   ThemeMode themeMode = ThemeMode.system;
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
   List<AppContact> _allContacts = [];
   Set<String> _favoriteIds = {};
+  List<String> _cachedDepartments = [];
+  Map<String, int> _sourceCounts = {};
+  Map<String, int> _deptCounts = {};
+
+  FlatContactView? _cachedAllView;
+  FlatContactView? _cachedDomainView;
+
   bool isLoading = false;
   String? statusMessage;
   DateTime? lastSyncedAt;
@@ -54,13 +111,118 @@ class ContactController extends ChangeNotifier {
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
 
-    _allContacts = await _repo.getCachedContacts();
-    if (_allContacts.isNotEmpty) {
-      selectedContactId = _allContacts.first.id;
-    }
+    _setContacts(await _repo.getCachedContacts());
     notifyListeners();
 
     await syncNow(silent: true);
+  }
+
+  /// Directly replaces contacts (also useful for benchmarking & tests).
+  void setContactsForTest(List<AppContact> contacts) {
+    for (final c in contacts) {
+      c.matchesNormalizedQuery('', '');
+      c.acronym;
+      c.phoneDigits;
+      c.groupLetter;
+      c.subtitle;
+    }
+    _setContacts(contacts);
+    notifyListeners();
+  }
+
+  void _setContacts(List<AppContact> contacts) {
+    _allContacts = contacts;
+    if (_allContacts.isNotEmpty &&
+        !_allContacts.any((c) => c.id == selectedContactId)) {
+      selectedContactId = _allContacts.first.id;
+    }
+
+    final deptSet = <String>{};
+    final sCounts = <String, int>{'all': _allContacts.length};
+    final dCounts = <String, int>{};
+
+    for (final c in _allContacts) {
+      for (final s in c.sources) {
+        sCounts[s] = (sCounts[s] ?? 0) + 1;
+      }
+      final dept = c.department?.trim();
+      if (dept != null && dept.isNotEmpty) {
+        deptSet.add(dept);
+        dCounts[dept] = (dCounts[dept] ?? 0) + 1;
+      }
+    }
+
+    _cachedDepartments = deptSet.toList()..sort();
+    _sourceCounts = sCounts;
+    _deptCounts = dCounts;
+    _invalidateFilteredViews();
+  }
+
+  void _invalidateFilteredViews() {
+    _cachedAllView = null;
+    _cachedDomainView = null;
+  }
+
+  FlatContactView _buildFlatView({required bool domainOnly}) {
+    final normQ = AppContact.removeVietnameseDiacritics(searchQuery.trim());
+    final digitsQ = normQ.replaceAll(RegExp(r'[^\d]'), '');
+
+    final filtered = <AppContact>[];
+    for (final c in _allContacts) {
+      if (domainOnly && !c.isDomainContact) continue;
+      if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) continue;
+      if (departmentFilter != null && c.department != departmentFilter) continue;
+      if (normQ.isNotEmpty && !c.matchesNormalizedQuery(normQ, digitsQ)) {
+        continue;
+      }
+      filtered.add(c);
+    }
+
+    if (filtered.isEmpty) return FlatContactView.empty;
+
+    final entries = <ContactListEntry>[];
+    final letters = <String>[];
+    final letterOffsets = <String, double>{};
+    double offset = 0;
+
+    final grouped = <String, List<AppContact>>{};
+    for (final c in filtered) {
+      grouped.putIfAbsent(c.groupLetter, () => []).add(c);
+    }
+    final sortedLetters = grouped.keys.toList()..sort();
+
+    for (final letter in sortedLetters) {
+      final group = grouped[letter]!;
+      letters.add(letter);
+      letterOffsets[letter] = offset;
+      entries.add(ContactSectionHeaderEntry(letter));
+      offset += headerHeight;
+
+      for (var i = 0; i < group.length; i++) {
+        entries.add(
+          ContactRowEntry(
+            contact: group[i],
+            isFirstInGroup: i == 0,
+            isLastInGroup: i == group.length - 1,
+          ),
+        );
+        offset += rowHeight;
+      }
+    }
+
+    return FlatContactView(
+      contacts: filtered,
+      entries: entries,
+      letters: letters,
+      letterOffsets: letterOffsets,
+    );
+  }
+
+  FlatContactView flatView({bool domainOnly = false}) {
+    if (domainOnly) {
+      return _cachedDomainView ??= _buildFlatView(domainOnly: true);
+    }
+    return _cachedAllView ??= _buildFlatView(domainOnly: false);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -100,30 +262,10 @@ class ContactController extends ChangeNotifier {
   }
 
   List<AppContact> get allContacts => _allContacts;
+  List<String> get departments => _cachedDepartments;
 
-  List<String> get departments {
-    final set = <String>{};
-    for (final c in _allContacts) {
-      final dept = c.department?.trim();
-      if (dept != null && dept.isNotEmpty) set.add(dept);
-    }
-    return set.toList()..sort();
-  }
-
-  List<AppContact> filteredContacts({bool domainOnly = false}) {
-    final q = searchQuery.trim();
-    return _allContacts.where((c) {
-      if (domainOnly && !c.isDomainContact) return false;
-      if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) {
-        return false;
-      }
-      if (departmentFilter != null && c.department != departmentFilter) {
-        return false;
-      }
-      if (q.isNotEmpty && !c.matchesQuery(q)) return false;
-      return true;
-    }).toList();
-  }
+  List<AppContact> filteredContacts({bool domainOnly = false}) =>
+      flatView(domainOnly: domainOnly).contacts;
 
   AppContact? get selectedContact {
     if (_allContacts.isEmpty) return null;
@@ -133,19 +275,14 @@ class ContactController extends ChangeNotifier {
     return _allContacts.first;
   }
 
-  int countBySource(String source) {
-    if (source == 'all') return _allContacts.length;
-    return _allContacts.where((c) => c.sources.contains(source)).length;
-  }
-
-  int countByDepartment(String dept) {
-    return _allContacts.where((c) => c.department == dept).length;
-  }
+  int countBySource(String source) => _sourceCounts[source] ?? 0;
+  int countByDepartment(String dept) => _deptCounts[dept] ?? 0;
 
   void setSourceFilter(String source) {
     HapticFeedback.selectionClick();
     sourceFilter = source;
     departmentFilter = null;
+    _invalidateFilteredViews();
     notifyListeners();
   }
 
@@ -153,15 +290,19 @@ class ContactController extends ChangeNotifier {
     HapticFeedback.selectionClick();
     departmentFilter = departmentFilter == dept ? null : dept;
     if (departmentFilter != null) sourceFilter = 'all';
+    _invalidateFilteredViews();
     notifyListeners();
   }
 
   void setSearchQuery(String query) {
+    if (searchQuery == query) return;
     searchQuery = query;
+    _invalidateFilteredViews();
     notifyListeners();
   }
 
   void selectContact(String id) {
+    if (selectedContactId == id) return;
     selectedContactId = id;
     notifyListeners();
   }
@@ -172,12 +313,9 @@ class ContactController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _allContacts = await _repo.syncAll(session);
+      final synced = await _repo.syncAll(session);
+      _setContacts(synced);
       lastSyncedAt = DateTime.now();
-      if (_allContacts.isNotEmpty &&
-          !_allContacts.any((c) => c.id == selectedContactId)) {
-        selectedContactId = _allContacts.first.id;
-      }
       if (!silent) {
         statusMessage = 'Đã đồng bộ ${_allContacts.length} liên hệ';
       }

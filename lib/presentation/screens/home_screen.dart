@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,7 +22,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _mobileScrollCtrl = ScrollController();
-  final Map<String, GlobalKey> _sectionKeys = {};
   int _mobileTabIndex = 0; // 0 = Tất cả, 1 = Cơ quan
   String? _activeIndexLetter;
 
@@ -35,20 +32,19 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _jumpToLetter(String letter) {
+  /// O(1) instant jump to any A-Z section using precomputed exact row offsets.
+  void _jumpToLetter(String letter, FlatContactView view, double topSliversHeight) {
     if (_activeIndexLetter != letter) {
       HapticFeedback.selectionClick();
       setState(() => _activeIndexLetter = letter);
     }
-    final key = _sectionKeys[letter];
-    final ctx = key?.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutCubic,
-      );
-    }
+    final sectionOffset = view.letterOffsets[letter];
+    if (sectionOffset == null || !_mobileScrollCtrl.hasClients) return;
+    final target = (topSliversHeight + sectionOffset).clamp(
+      0.0,
+      _mobileScrollCtrl.position.maxScrollExtent,
+    );
+    _mobileScrollCtrl.jumpTo(target);
   }
 
   @override
@@ -72,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final list = ctrl.filteredContacts();
     final selected = ctrl.selectedContact;
 
-    final sources = [
+    const sources = [
       'all',
       ContactSource.googleWorkspace,
       ContactSource.microsoft365,
@@ -84,87 +80,82 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: p.window,
       body: Column(
         children: [
-          // macOS Frosted Glass Unified Toolbar
-          ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-              child: Container(
-                height: 54,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: p.sidebar.withValues(alpha: 0.88),
-                  border: Border(bottom: BorderSide(color: p.border)),
+          // Crisp macOS Unified Toolbar (opaque for zero GPU blur overhead)
+          Container(
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: p.sidebar,
+              border: Border(bottom: BorderSide(color: p.border)),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'AppContact',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Text(
-                      'AppContact',
-                      style: TextStyle(
-                        color: p.text,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '· ${list.length} liên hệ',
-                      style: TextStyle(color: p.muted, fontSize: 13),
-                    ),
-                    const Spacer(),
-                    SizedBox(
-                      width: 280,
-                      height: 34,
-                      child: CupertinoSearchTextField(
-                        controller: _searchCtrl,
-                        placeholder: 'Tìm tên, viết tắt (nmq), 4 số cuối...',
-                        style: TextStyle(color: p.text, fontSize: 13),
-                        onChanged: ctrl.setSearchQuery,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    IconButton(
-                      tooltip: 'Đổi Sáng / Tối',
-                      icon: Icon(
-                        Theme.of(context).brightness == Brightness.dark
-                            ? CupertinoIcons.sun_max_fill
-                            : CupertinoIcons.moon_fill,
-                        size: 18,
-                        color: p.muted,
-                      ),
-                      onPressed: () {
-                        final isDark =
-                            Theme.of(context).brightness == Brightness.dark;
-                        ctrl.setThemeMode(
-                          isDark ? ThemeMode.light : ThemeMode.dark,
-                        );
-                      },
-                    ),
-                    IconButton(
-                      tooltip: 'Đồng bộ ngay',
-                      icon: ctrl.isLoading
-                          ? const CupertinoActivityIndicator(radius: 9)
-                          : Icon(CupertinoIcons.refresh, size: 18, color: p.muted),
-                      onPressed: ctrl.isLoading ? null : () => ctrl.syncNow(),
-                    ),
-                    const SizedBox(width: 4),
-                    CupertinoButton.filled(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      minimumSize: const Size(0, 32),
-                      onPressed: () => showAccountSignInSheet(context, ctrl),
-                      child: Text(
-                        ctrl.session.hasAnyDomain
-                            ? 'Tài khoản'
-                            : 'Đăng nhập Domain',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
+                const SizedBox(width: 8),
+                Text(
+                  '· ${list.length} liên hệ',
+                  style: TextStyle(color: p.muted, fontSize: 13),
                 ),
-              ),
+                const Spacer(),
+                SizedBox(
+                  width: 280,
+                  height: 34,
+                  child: CupertinoSearchTextField(
+                    controller: _searchCtrl,
+                    placeholder: 'Tìm tên, viết tắt (nmq), 4 số cuối...',
+                    style: TextStyle(color: p.text, fontSize: 13),
+                    onChanged: ctrl.setSearchQuery,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                IconButton(
+                  tooltip: 'Đổi Sáng / Tối',
+                  icon: Icon(
+                    Theme.of(context).brightness == Brightness.dark
+                        ? CupertinoIcons.sun_max_fill
+                        : CupertinoIcons.moon_fill,
+                    size: 18,
+                    color: p.muted,
+                  ),
+                  onPressed: () {
+                    final isDark =
+                        Theme.of(context).brightness == Brightness.dark;
+                    ctrl.setThemeMode(
+                      isDark ? ThemeMode.light : ThemeMode.dark,
+                    );
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Đồng bộ ngay',
+                  icon: ctrl.isLoading
+                      ? const CupertinoActivityIndicator(radius: 9)
+                      : Icon(CupertinoIcons.refresh, size: 18, color: p.muted),
+                  onPressed: ctrl.isLoading ? null : () => ctrl.syncNow(),
+                ),
+                const SizedBox(width: 4),
+                CupertinoButton.filled(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(0, 32),
+                  onPressed: () => showAccountSignInSheet(context, ctrl),
+                  child: Text(
+                    ctrl.session.hasAnyDomain
+                        ? 'Tài khoản'
+                        : 'Đăng nhập Domain',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
             ),
           ),
 
@@ -231,9 +222,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
-                // Column 2: Contact List
+                // Column 2: Virtualized Contact List with fixed itemExtent
                 Container(
-                  width: 320,
+                  width: 340,
                   decoration: BoxDecoration(
                     color: p.window,
                     border: Border(right: BorderSide(color: p.border)),
@@ -246,15 +237,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       : ListView.builder(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(8),
+                          itemExtent: ContactController.rowHeight,
+                          addAutomaticKeepAlives: false,
+                          cacheExtent: 600,
                           itemCount: list.length,
                           itemBuilder: (context, index) {
                             final c = list[index];
                             final active = selected?.id == c.id;
-                            return _ContactRow(
+                            return _DesktopContactRow(
                               contact: c,
                               selected: active,
                               isFavorite: ctrl.isFavorite(c.id),
-                              enableHero: false,
                               onTap: () => ctrl.selectContact(c.id),
                             );
                           },
@@ -289,43 +282,41 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ===================== iOS / MOBILE CUPERTINO LAYOUT =====================
+  // ===================== iOS / MOBILE 120Hz ZERO-JANK LAYOUT =====================
   Widget _buildMobileLayout(BuildContext context) {
     final p = ApplePalette.of(context);
     final ctrl = widget.controller;
-    final list = ctrl.filteredContacts(domainOnly: _mobileTabIndex == 1);
+    final view = ctrl.flatView(domainOnly: _mobileTabIndex == 1);
     final favorites = ctrl.favoriteContacts;
+    final showBanner = !ctrl.session.hasAnyDomain;
+    final showFavorites = favorites.isNotEmpty && ctrl.searchQuery.isEmpty;
 
-    final pills = [
+    // Approximate top sliver height above the A-Z list for accurate O(1) jump
+    final topSliversHeight = 96.0 +
+        (showBanner ? 74.0 : 0.0) +
+        (showFavorites ? 114.0 : 0.0);
+
+    const pills = [
       'all',
       ContactSource.googleWorkspace,
       ContactSource.microsoft365,
       ContactSource.device,
     ];
 
-    final grouped = <String, List<AppContact>>{};
-    for (final c in list) {
-      grouped.putIfAbsent(c.groupLetter, () => []).add(c);
-    }
-    final letters = grouped.keys.toList()..sort();
-    for (final l in letters) {
-      _sectionKeys.putIfAbsent(l, () => GlobalKey());
-    }
-
     return Scaffold(
       backgroundColor: p.background,
-      extendBody: true,
       body: Stack(
         children: [
           CustomScrollView(
             controller: _mobileScrollCtrl,
+            cacheExtent: 600,
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
             slivers: [
-              // Apple Collapsing Frosted-Glass Sliver Navigation Bar
+              // Opaque Apple Sliver Navigation Bar (zero per-frame BackdropFilter GPU lag!)
               CupertinoSliverNavigationBar(
-                backgroundColor: p.card.withValues(alpha: 0.85),
+                backgroundColor: p.card,
                 border: Border(bottom: BorderSide(color: p.border, width: 0.5)),
                 leading: CupertinoButton(
                   padding: EdgeInsets.zero,
@@ -405,8 +396,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             final active = ctrl.sourceFilter == src;
                             return GestureDetector(
                               onTap: () => ctrl.setSourceFilter(src),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
+                              child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 13,
                                   vertical: 6,
@@ -436,8 +426,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              // One-click Domain Sign-in Banner
-              if (!ctrl.session.hasAnyDomain)
+              // Domain Sign-in Banner
+              if (showBanner)
                 SliverToBoxAdapter(
                   child: Container(
                     margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -463,7 +453,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Đăng nhập Google / Microsoft để tự động tải về',
+                                'Đăng nhập Microsoft 365 / Google có 2FA',
                                 style: TextStyle(color: p.muted, fontSize: 12),
                               ),
                             ],
@@ -489,7 +479,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
 
               // VIP / Pinned Favorites Quick-Call Strip
-              if (favorites.isNotEmpty && ctrl.searchQuery.isEmpty)
+              if (showFavorites)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 0, 4),
@@ -529,7 +519,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                       ContactAvatar(
                                         contact: fav,
                                         radius: 26,
-                                        enableHero: false,
                                       ),
                                       const SizedBox(height: 5),
                                       Text(
@@ -554,8 +543,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
-              // Empty or Grouped A-Z Contact Cards with Swipe Actions
-              if (list.isEmpty)
+              // 100% Flat Virtualized SliverList (builds ONLY visible rows!)
+              if (view.entries.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: _EmptyContactsView(
@@ -565,111 +554,93 @@ class _HomeScreenState extends State<HomeScreen> {
                 )
               else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 28, 96),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 28, 24),
                   sliver: SliverList.builder(
-                    itemCount: letters.length,
-                    itemBuilder: (context, idx) {
-                      final letter = letters[idx];
-                      final items = grouped[letter]!;
-                      return Column(
-                        key: _sectionKeys[letter],
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
-                            child: Text(
-                              letter,
-                              style: TextStyle(
-                                color: p.muted,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
+                    itemCount: view.entries.length,
+                    addAutomaticKeepAlives: false,
+                    addRepaintBoundaries: true,
+                    itemBuilder: (context, index) {
+                      final entry = view.entries[index];
+                      return switch (entry) {
+                        ContactSectionHeaderEntry(:final letter) => SizedBox(
+                            height: ContactController.headerHeight,
+                            child: Align(
+                              alignment: Alignment.bottomLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 8,
+                                  bottom: 5,
+                                ),
+                                child: Text(
+                                  letter,
+                                  style: TextStyle(
+                                    color: p.muted,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          Container(
-                            clipBehavior: Clip.antiAlias,
-                            decoration: BoxDecoration(
-                              color: p.card,
-                              borderRadius: BorderRadius.circular(15),
-                              border: Border.all(color: p.border),
-                            ),
-                            child: Column(
-                              children: [
-                                for (var i = 0; i < items.length; i++) ...[
-                                  if (i > 0)
-                                    Divider(
-                                      height: 1,
-                                      indent: 62,
-                                      color: p.border,
-                                    ),
-                                  _SwipeableContactRow(
-                                    contact: items[i],
-                                    isFavorite: ctrl.isFavorite(items[i].id),
-                                    onTap: () =>
-                                        _openMobileDetail(context, items[i]),
-                                    onSwipeCall: () =>
-                                        ctrl.callContact(items[i]),
-                                    onSwipeFavorite: () =>
-                                        ctrl.toggleFavorite(items[i].id),
-                                  ),
-                                ],
-                              ],
-                            ),
+                        ContactRowEntry(
+                          :final contact,
+                          :final isFirstInGroup,
+                          :final isLastInGroup,
+                        ) =>
+                          _MobileFlatContactRow(
+                            contact: contact,
+                            isFavorite: ctrl.isFavorite(contact.id),
+                            isFirstInGroup: isFirstInGroup,
+                            isLastInGroup: isLastInGroup,
+                            onTap: () => _openMobileDetail(context, contact),
                           ),
-                        ],
-                      );
+                      };
                     },
                   ),
                 ),
             ],
           ),
 
-          // Apple A-Z Alphabet Index Scrubber on Right Edge
-          if (letters.length > 1)
+          // Apple A-Z Alphabet Index Scrubber (O(1) instant jump)
+          if (view.letters.length > 1)
             Positioned(
               right: 2,
-              top: 170,
-              bottom: 92,
+              top: 150,
+              bottom: 16,
               child: Center(
                 child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onVerticalDragUpdate: (details) {
-                    final box = context.findRenderObject() as RenderBox?;
-                    if (box == null) return;
                     final idx = (details.localPosition.dy / 16)
                         .floor()
-                        .clamp(0, letters.length - 1);
-                    _jumpToLetter(letters[idx]);
+                        .clamp(0, view.letters.length - 1);
+                    _jumpToLetter(view.letters[idx], view, topSliversHeight);
                   },
                   onVerticalDragEnd: (_) =>
                       setState(() => _activeIndexLetter = null),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 3,
-                      vertical: 6,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: letters.map((l) {
-                        final active = _activeIndexLetter == l;
-                        return GestureDetector(
-                          onTap: () => _jumpToLetter(l),
-                          child: SizedBox(
-                            height: 16,
-                            width: 18,
-                            child: Center(
-                              child: Text(
-                                l,
-                                style: TextStyle(
-                                  color: active ? p.text : p.blue,
-                                  fontSize: active ? 12 : 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: view.letters.map((l) {
+                      final active = _activeIndexLetter == l;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _jumpToLetter(l, view, topSliversHeight),
+                        child: SizedBox(
+                          height: 16,
+                          width: 20,
+                          child: Center(
+                            child: Text(
+                              l,
+                              style: TextStyle(
+                                color: active ? p.text : p.blue,
+                                fontSize: active ? 12 : 10,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
-                        );
-                      }).toList(),
-                    ),
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ),
               ),
@@ -677,40 +648,35 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
 
-      // Frosted-Glass Cupertino Bottom Tab Bar
-      bottomNavigationBar: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: CupertinoTabBar(
-            currentIndex: _mobileTabIndex,
-            backgroundColor: p.card.withValues(alpha: 0.82),
-            activeColor: p.blue,
-            inactiveColor: p.muted,
-            border: Border(top: BorderSide(color: p.border, width: 0.5)),
-            onTap: (index) {
-              HapticFeedback.selectionClick();
-              if (index == 2) {
-                showAccountSignInSheet(context, ctrl);
-              } else {
-                setState(() => _mobileTabIndex = index);
-              }
-            },
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(CupertinoIcons.person_2_fill),
-                label: 'Tất cả',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(CupertinoIcons.building_2_fill),
-                label: 'Cơ quan',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(CupertinoIcons.person_crop_circle),
-                label: 'Tài khoản',
-              ),
-            ],
+      // Crisp Opaque Cupertino Tab Bar (zero GPU blur lag!)
+      bottomNavigationBar: CupertinoTabBar(
+        currentIndex: _mobileTabIndex,
+        backgroundColor: p.card,
+        activeColor: p.blue,
+        inactiveColor: p.muted,
+        border: Border(top: BorderSide(color: p.border, width: 0.5)),
+        onTap: (index) {
+          HapticFeedback.selectionClick();
+          if (index == 2) {
+            showAccountSignInSheet(context, ctrl);
+          } else {
+            setState(() => _mobileTabIndex = index);
+          }
+        },
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(CupertinoIcons.person_2_fill),
+            label: 'Tất cả',
           ),
-        ),
+          BottomNavigationBarItem(
+            icon: Icon(CupertinoIcons.building_2_fill),
+            label: 'Cơ quan',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(CupertinoIcons.person_crop_circle),
+            label: 'Tài khoản',
+          ),
+        ],
       ),
     );
   }
@@ -727,86 +693,198 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _SwipeableContactRow extends StatelessWidget {
-  const _SwipeableContactRow({
+/// Ultra-fast flat-virtualized Apple inset grouped card row (fixed 60px height).
+class _MobileFlatContactRow extends StatelessWidget {
+  const _MobileFlatContactRow({
     required this.contact,
     required this.isFavorite,
+    required this.isFirstInGroup,
+    required this.isLastInGroup,
     required this.onTap,
-    required this.onSwipeCall,
-    required this.onSwipeFavorite,
   });
 
   final AppContact contact;
   final bool isFavorite;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
   final VoidCallback onTap;
-  final Future<bool> Function() onSwipeCall;
-  final Future<void> Function() onSwipeFavorite;
 
   @override
   Widget build(BuildContext context) {
-    return Dismissible(
-      key: ValueKey('swipe_${contact.id}'),
-      dismissThresholds: const {
-        DismissDirection.startToEnd: 0.25,
-        DismissDirection.endToStart: 0.25,
-      },
-      confirmDismiss: (direction) async {
-        if (direction == DismissDirection.startToEnd) {
-          await onSwipeCall();
-        } else {
-          await onSwipeFavorite();
-        }
-        return false; // Snap back smoothly after triggering action
-      },
-      background: Container(
-        color: const Color(0xFF34C759),
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: const Row(
-          children: [
-            Icon(CupertinoIcons.phone_fill, color: Colors.white, size: 18),
-            SizedBox(width: 6),
-            Text(
-              'Gọi ngay',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
+    final p = ApplePalette.of(context);
+    final radius = BorderRadius.vertical(
+      top: isFirstInGroup ? const Radius.circular(14) : Radius.zero,
+      bottom: isLastInGroup ? const Radius.circular(14) : Radius.zero,
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: radius,
+          border: Border(
+            left: BorderSide(color: p.border, width: 0.5),
+            right: BorderSide(color: p.border, width: 0.5),
+            top: isFirstInGroup
+                ? BorderSide(color: p.border, width: 0.5)
+                : BorderSide.none,
+            bottom: BorderSide(color: p.border, width: 0.5),
+          ),
+        ),
+        child: SizedBox(
+          height: ContactController.rowHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              children: [
+                ContactAvatar(contact: contact, radius: 19),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              contact.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.text,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (isFavorite) ...[
+                            const SizedBox(width: 4),
+                            const Icon(
+                              CupertinoIcons.star_fill,
+                              size: 12,
+                              color: Color(0xFFFF9500),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (contact.subtitle.isNotEmpty)
+                        Text(
+                          contact.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.muted, fontSize: 12),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                if (contact.phoneNumber != null &&
+                    contact.phoneNumber!.isNotEmpty)
+                  AppleQuickOttBar(
+                    onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
+                    onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
+                    onWhatsApp: () =>
+                        OttLauncher.openWhatsApp(contact.phoneNumber!),
+                  ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
-      secondaryBackground: Container(
-        color: const Color(0xFFFF9500),
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            Text(
-              isFavorite ? 'Bỏ ghim' : 'Ghim VIP',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              isFavorite ? CupertinoIcons.star_slash_fill : CupertinoIcons.star_fill,
-              color: Colors.white,
-              size: 18,
-            ),
-          ],
+    );
+  }
+}
+
+class _DesktopContactRow extends StatelessWidget {
+  const _DesktopContactRow({
+    required this.contact,
+    required this.selected,
+    required this.isFavorite,
+    required this.onTap,
+  });
+
+  final AppContact contact;
+  final bool selected;
+  final bool isFavorite;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ApplePalette.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? p.blue : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
         ),
-      ),
-      child: _ContactRow(
-        contact: contact,
-        selected: false,
-        isFavorite: isFavorite,
-        enableHero: true,
-        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: [
+              ContactAvatar(contact: contact, radius: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            contact.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: selected ? Colors.white : p.text,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (isFavorite) ...[
+                          const SizedBox(width: 4),
+                          Icon(
+                            CupertinoIcons.star_fill,
+                            size: 11,
+                            color: selected
+                                ? Colors.white
+                                : const Color(0xFFFF9500),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (contact.subtitle.isNotEmpty)
+                      Text(
+                        contact.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected ? Colors.white70 : p.muted,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (contact.phoneNumber != null &&
+                  contact.phoneNumber!.isNotEmpty)
+                AppleQuickOttBar(
+                  onSelectedBlueBackground: selected,
+                  onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
+                  onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
+                  onWhatsApp: () =>
+                      OttLauncher.openWhatsApp(contact.phoneNumber!),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -830,7 +908,7 @@ class _MobileContactDetailPage extends StatelessWidget {
         return Scaffold(
           backgroundColor: p.background,
           appBar: CupertinoNavigationBar(
-            backgroundColor: p.card.withValues(alpha: 0.85),
+            backgroundColor: p.card,
             middle: const Text('Chi tiết liên hệ'),
             previousPageTitle: 'Danh bạ',
           ),
@@ -838,7 +916,7 @@ class _MobileContactDetailPage extends StatelessWidget {
             contact: contact,
             isFavorite: controller.isFavorite(contact.id),
             onToggleFavorite: () => controller.toggleFavorite(contact.id),
-            enableHero: true,
+            enableHero: false,
           ),
         );
       },
@@ -864,9 +942,9 @@ class _SidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ApplePalette.of(context);
-    return InkWell(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -912,115 +990,6 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-class _ContactRow extends StatelessWidget {
-  const _ContactRow({
-    required this.contact,
-    required this.selected,
-    required this.isFavorite,
-    required this.enableHero,
-    required this.onTap,
-  });
-
-  final AppContact contact;
-  final bool selected;
-  final bool isFavorite;
-  final bool enableHero;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ApplePalette.of(context);
-    final subtitle = contact.department != null
-        ? [contact.jobTitle, contact.department]
-            .where((e) => e != null && e.isNotEmpty)
-            .join(' · ')
-        : (contact.phoneNumber ?? contact.email ?? '');
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? p.blueSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            ContactAvatar(
-              contact: contact,
-              radius: 19,
-              enableHero: enableHero,
-            ),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          contact.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.text,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (isFavorite) ...[
-                        const SizedBox(width: 4),
-                        const Icon(
-                          CupertinoIcons.star_fill,
-                          size: 12,
-                          color: Color(0xFFFF9500),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.muted, fontSize: 12),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (contact.phoneNumber != null && contact.phoneNumber!.isNotEmpty)
-              AppleQuickOttBar(
-                onSelectedBlueBackground: false,
-                onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
-                onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
-                onWhatsApp: () => OttLauncher.openWhatsApp(contact.phoneNumber!),
-              )
-            else
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: contact.sources.map((src) {
-                  return Container(
-                    width: 7,
-                    height: 7,
-                    margin: const EdgeInsets.only(left: 3),
-                    decoration: BoxDecoration(
-                      color: ContactSource.color(src),
-                      shape: BoxShape.circle,
-                    ),
-                  );
-                }).toList(),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _EmptyContactsView extends StatelessWidget {
   const _EmptyContactsView({
     required this.hasDomain,
@@ -1055,7 +1024,7 @@ class _EmptyContactsView extends StatelessWidget {
             Text(
               hasDomain
                   ? 'Thử gõ tên không dấu, viết tắt (vd: nmq) hoặc 4 số cuối.'
-                  : 'Đăng nhập tài khoản Google Workspace hoặc Microsoft 365 để tự động tải danh bạ cơ quan.',
+                  : 'Đăng nhập tài khoản Microsoft 365 hoặc Google Workspace để tự động tải danh bạ cơ quan.',
               textAlign: TextAlign.center,
               style: TextStyle(color: p.muted, fontSize: 13),
             ),

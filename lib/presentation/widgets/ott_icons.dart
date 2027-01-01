@@ -29,17 +29,16 @@ class ZaloSignatureIcon extends StatelessWidget {
           ),
           Padding(
             padding: EdgeInsets.only(bottom: size * 0.08),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                'Zalo',
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: size * 0.34,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  height: 1.0,
-                ),
+            child: Text(
+              'Zalo',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                color: textColor,
+                fontSize: size * 0.33,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+                height: 1.0,
               ),
             ),
           ),
@@ -98,10 +97,8 @@ class _SpeechBubblePainter extends CustomPainter {
 
     final w = size.width;
     final h = size.height;
-    final ovalRect = Rect.fromLTWH(w * 0.04, h * 0.06, w * 0.92, h * 0.78);
-    canvas.drawOval(ovalRect, paint);
+    canvas.drawOval(Rect.fromLTWH(w * 0.04, h * 0.06, w * 0.92, h * 0.78), paint);
 
-    // Classic bottom-left speech tail
     final tail = Path()
       ..moveTo(w * 0.22, h * 0.68)
       ..lineTo(w * 0.10, h * 0.94)
@@ -121,11 +118,10 @@ class _WhatsAppRingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final strokeWidth = size.width * 0.105;
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
+      ..strokeWidth = size.width * 0.105
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
@@ -133,7 +129,6 @@ class _WhatsAppRingPainter extends CustomPainter {
     final cy = size.height * 0.47;
     final r = size.width * 0.40;
 
-    // Open arc leaving room for bottom-left speech tail
     canvas.drawArc(
       Rect.fromCircle(center: Offset(cx, cy), radius: r),
       math.pi * 0.86,
@@ -142,7 +137,6 @@ class _WhatsAppRingPainter extends CustomPainter {
       paint,
     );
 
-    // Bottom-left WhatsApp tail
     final tail = Path()
       ..moveTo(cx - r * 0.88, cy + r * 0.44)
       ..lineTo(size.width * 0.08, size.height * 0.92)
@@ -155,8 +149,8 @@ class _WhatsAppRingPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Three refined Apple iOS 18 tinted translucent quick-action pills:
-/// Phone · Zalo · WhatsApp.
+/// Ultra-lightweight 3-pill Apple OTT quick action bar: Phone · Zalo · WhatsApp.
+/// Uses flat GestureDetector + DecoratedBox (no Material/Tooltip/InkWell overhead per row).
 class AppleQuickOttBar extends StatelessWidget {
   const AppleQuickOttBar({
     super.key,
@@ -176,19 +170,15 @@ class AppleQuickOttBar extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final callBg = onSelectedBlueBackground
-        ? Colors.white.withValues(alpha: 0.22)
-        : (isDark
-            ? const Color(0xFF0A84FF).withValues(alpha: 0.18)
-            : const Color(0xFF007AFF).withValues(alpha: 0.10));
+        ? const Color(0x38FFFFFF)
+        : (isDark ? const Color(0x2E0A84FF) : const Color(0x1A007AFF));
     final callFg = onSelectedBlueBackground
         ? Colors.white
         : (isDark ? const Color(0xFF409CFF) : const Color(0xFF007AFF));
 
     final zaloBg = onSelectedBlueBackground
-        ? Colors.white.withValues(alpha: 0.22)
-        : (isDark
-            ? const Color(0xFF0068FF).withValues(alpha: 0.22)
-            : const Color(0xFF0068FF).withValues(alpha: 0.11));
+        ? const Color(0x38FFFFFF)
+        : (isDark ? const Color(0x380068FF) : const Color(0x1C0068FF));
     final zaloFg = onSelectedBlueBackground
         ? Colors.white
         : (isDark ? const Color(0xFF4DA3FF) : const Color(0xFF0068FF));
@@ -197,10 +187,8 @@ class AppleQuickOttBar extends StatelessWidget {
         : Colors.white;
 
     final waBg = onSelectedBlueBackground
-        ? Colors.white.withValues(alpha: 0.22)
-        : (isDark
-            ? const Color(0xFF25D366).withValues(alpha: 0.20)
-            : const Color(0xFF25D366).withValues(alpha: 0.13));
+        ? const Color(0x38FFFFFF)
+        : (isDark ? const Color(0x3325D366) : const Color(0x2125D366));
     final waFg = onSelectedBlueBackground
         ? Colors.white
         : (isDark ? const Color(0xFF30D158) : const Color(0xFF15803D));
@@ -208,15 +196,13 @@ class AppleQuickOttBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _QuickPill(
-          tooltip: 'Gọi điện thoại mặc định',
+        _LightPill(
           bg: callBg,
           onTap: onCall,
           child: Icon(CupertinoIcons.phone_fill, size: 14, color: callFg),
         ),
         const SizedBox(width: 6),
-        _QuickPill(
-          tooltip: 'Mở Zalo',
+        _LightPill(
           bg: zaloBg,
           onTap: onZalo,
           child: ZaloSignatureIcon(
@@ -226,8 +212,7 @@ class AppleQuickOttBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        _QuickPill(
-          tooltip: 'Mở WhatsApp',
+        _LightPill(
           bg: waBg,
           onTap: onWhatsApp,
           child: WhatsAppSignatureIcon(size: 18, color: waFg),
@@ -237,35 +222,25 @@ class AppleQuickOttBar extends StatelessWidget {
   }
 }
 
-class _QuickPill extends StatelessWidget {
-  const _QuickPill({
-    required this.tooltip,
+class _LightPill extends StatelessWidget {
+  const _LightPill({
     required this.bg,
     required this.onTap,
     required this.child,
   });
 
-  final String tooltip;
   final Color bg;
   final VoidCallback onTap;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: bg,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 30,
-            height: 30,
-            child: Center(child: child),
-          ),
-        ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+        child: SizedBox(width: 30, height: 30, child: Center(child: child)),
       ),
     );
   }

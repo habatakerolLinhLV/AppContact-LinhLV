@@ -108,11 +108,20 @@ class ContactRepository {
       }
     }
 
-    return merged.values.toList()
+    final sorted = merged.values.toList()
       ..sort(
         (a, b) => AppContact.removeVietnameseDiacritics(a.displayName)
             .compareTo(AppContact.removeVietnameseDiacritics(b.displayName)),
       );
+    // Warm up late final search/display fields inside the background Isolate
+    for (final c in sorted) {
+      c.matchesNormalizedQuery('', '');
+      c.acronym;
+      c.phoneDigits;
+      c.groupLetter;
+      c.subtitle;
+    }
+    return sorted;
   }
 
   static String _dedupeKey(AppContact c) {
