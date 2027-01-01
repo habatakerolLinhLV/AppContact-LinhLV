@@ -48,8 +48,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _activeIndexLetter;
   final GlobalKey _listSliverKey = GlobalKey();
   Timer? _warningTimer;
+  Timer? _scrubberTimer;
   String? _lastShownWarning;
   bool _warningVisible = false;
+  double _scrubberDy = 0.0;
 
   void _onSearchFocus() {
     if (mounted) setState(() {});
@@ -80,6 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _warningTimer?.cancel();
+    _scrubberTimer?.cancel();
     _searchFocusNode.removeListener(_onSearchFocus);
     _searchFocusNode.dispose();
     _searchCtrl.dispose();
@@ -847,10 +850,48 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
 
-                // Apple A-Z Alphabet Index Scrubber (O(1) instant jump)
-                if (!keyboardOpen && view.letters.length > 1)
+                // Enhanced Apple A-Z Alphabet Scrubber with Floating Loupe Bubble
+                if (!keyboardOpen && view.letters.length > 1) ...[
+                  if (_activeIndexLetter != null)
+                    Positioned(
+                      right: 46,
+                      top: (150 + _scrubberDy - 28).clamp(110.0, 560.0),
+                      child: IgnorePointer(
+                        child: AnimatedScale(
+                          scale: _activeIndexLetter != null ? 1.0 : 0.7,
+                          duration: const Duration(milliseconds: 120),
+                          curve: Curves.easeOutBack,
+                          child: Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: p.blue,
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x45007AFF),
+                                  blurRadius: 18,
+                                  offset: Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Center(
+                              child: Text(
+                                _activeIndexLetter!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  decoration: TextDecoration.none,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   Positioned(
-                    right: 2,
+                    right: 4,
                     top: 150,
                     bottom: 16,
                     child: Center(
@@ -858,42 +899,111 @@ class _HomeScreenState extends State<HomeScreen> {
                         fit: BoxFit.scaleDown,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onVerticalDragUpdate: (details) {
-                            final idx = (details.localPosition.dy / 16)
+                          onVerticalDragStart: (details) {
+                            _scrubberTimer?.cancel();
+                            final idx = (details.localPosition.dy / 18)
                                 .floor()
                                 .clamp(0, view.letters.length - 1);
+                            _scrubberDy = idx * 18.0;
                             _jumpToLetter(view.letters[idx], view);
                           },
-                          onVerticalDragEnd: (_) =>
-                              setState(() => _activeIndexLetter = null),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: view.letters.map((l) {
-                              final active = _activeIndexLetter == l;
-                              return GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _jumpToLetter(l, view),
-                                child: SizedBox(
-                                  height: 16,
-                                  width: 20,
-                                  child: Center(
-                                    child: Text(
-                                      l,
-                                      style: TextStyle(
-                                        color: active ? p.text : p.blue,
-                                        fontSize: active ? 12 : 10,
-                                        fontWeight: FontWeight.w700,
+                          onVerticalDragUpdate: (details) {
+                            _scrubberTimer?.cancel();
+                            final idx = (details.localPosition.dy / 18)
+                                .floor()
+                                .clamp(0, view.letters.length - 1);
+                            _scrubberDy = idx * 18.0;
+                            _jumpToLetter(view.letters[idx], view);
+                          },
+                          onVerticalDragEnd: (_) {
+                            _scrubberTimer?.cancel();
+                            _scrubberTimer = Timer(
+                              const Duration(milliseconds: 320),
+                              () {
+                                if (mounted) {
+                                  setState(() => _activeIndexLetter = null);
+                                }
+                              },
+                            );
+                          },
+                          child: Container(
+                            width: 30,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              color: _activeIndexLetter != null
+                                  ? p.muted.withValues(alpha: 0.14)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < view.letters.length; i++)
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      _scrubberTimer?.cancel();
+                                      _scrubberDy = i * 18.0;
+                                      _jumpToLetter(view.letters[i], view);
+                                      _scrubberTimer = Timer(
+                                        const Duration(milliseconds: 450),
+                                        () {
+                                          if (mounted) {
+                                            setState(
+                                              () => _activeIndexLetter = null,
+                                            );
+                                          }
+                                        },
+                                      );
+                                    },
+                                    child: SizedBox(
+                                      height: 18,
+                                      width: 30,
+                                      child: Center(
+                                        child: AnimatedContainer(
+                                          duration: const Duration(
+                                            milliseconds: 100,
+                                          ),
+                                          width: _activeIndexLetter ==
+                                                  view.letters[i]
+                                              ? 18
+                                              : 16,
+                                          height: _activeIndexLetter ==
+                                                  view.letters[i]
+                                              ? 18
+                                              : 16,
+                                          decoration: BoxDecoration(
+                                            color: _activeIndexLetter ==
+                                                    view.letters[i]
+                                                ? p.blue
+                                                : Colors.transparent,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              view.letters[i],
+                                              style: TextStyle(
+                                                color: _activeIndexLetter ==
+                                                        view.letters[i]
+                                                    ? Colors.white
+                                                    : p.blue,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              );
-                            }).toList(),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
+                ],
               ],
             ),
           ),

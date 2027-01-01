@@ -81,6 +81,8 @@ class AppContact {
   late final String _normalizedHaystack = removeVietnameseDiacritics(
     '$displayName ${phones.join(' ')} ${emails.join(' ')} ${department ?? ''} ${jobTitle ?? ''}',
   );
+  late final String normalizedName = removeVietnameseDiacritics(displayName);
+  late final List<String> normalizedWords = normalizedName.split(' ');
   late final String acronym = _computeAcronym(displayName);
   static String t9(String value) {
     const keys = '22233344455566677778889999';
@@ -181,6 +183,8 @@ class AppContact {
     dialKeys;
     localDialKeys;
     _normalizedHaystack;
+    normalizedName;
+    normalizedWords;
     acronym;
     phoneDigits;
     groupLetter;

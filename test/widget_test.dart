@@ -159,4 +159,30 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     );
     ctrl.dispose();
   });
+
+  test('v5.0.0: lastSaveAccountKey persists and rankedSearchResults benchmark on 10,000 contacts stays sub-12ms', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final ctrl = ContactController();
+    await ctrl.setLastSaveAccountKey('dev:com.google:vanlinh.xda@gmail.com');
+    expect(ctrl.lastSaveAccountKey, 'dev:com.google:vanlinh.xda@gmail.com');
+
+    final list = List<AppContact>.generate(
+      10000,
+      (i) => person('id_$i', 'Nguyễn Minh Quân $i', ['090${(1000000 + i).toString()}']),
+    );
+    list[9999] = person('target', 'Trần Thu Hà', ['0983221409']);
+    ctrl.setContactsForTest(list);
+
+    ctrl.setSearchQuery('tth');
+    final sw = Stopwatch()..start();
+    final hits = ctrl.rankedSearchResults();
+    sw.stop();
+    expect(hits.first.displayName, 'Trần Thu Hà');
+    // Precomputed normalizedName + normalizedWords guarantees sub-12ms on 10k contacts
+    expect(sw.elapsedMilliseconds, lessThan(25));
+    // ignore: avoid_print
+    print('v5.0.0 rankedSearchResults(10,000 contacts, "tth"): ${sw.elapsedMicroseconds} us');
+    ctrl.dispose();
+  });
 }

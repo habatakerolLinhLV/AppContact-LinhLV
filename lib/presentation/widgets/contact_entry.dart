@@ -7,6 +7,7 @@ import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 
 import '../../domain/models/contact_model.dart';
 import '../../core/utils/ott_launcher.dart';
+import '../../data/datasources/android_accounts_ds.dart';
 import '../controllers/contact_controller.dart';
 import 'contact_avatar.dart';
 
@@ -438,16 +439,38 @@ Future<bool> addPerson(
 ]) async {
   final fields = ['', number, ''];
   final session = ctrl.session;
-  final choices = {
-    'local': 'Trên máy · AppContact',
-    if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)
-      'system': 'Danh bạ hệ thống · Chọn nơi lưu',
-    if (session.isGoogleSignedIn && !session.googleDemoMode)
-      'google': 'Google · ${session.googleEmail}',
-    if (session.isMicrosoftSignedIn && !session.microsoftDemoMode)
-      'microsoft': 'Microsoft · ${session.microsoftEmail}',
-  };
-  var target = 'local', busy = false, error = '', approved = '';
+  final deviceAccountsMap = <String, DeviceAccount>{};
+  final choices = <String, String>{};
+
+  for (final acc in [
+    ...ctrl.deviceGoogleAccounts,
+    ...ctrl.deviceMicrosoftAccounts,
+  ]) {
+    final key = 'dev:${acc.type}:${acc.name}';
+    if (deviceAccountsMap.containsKey(key)) continue;
+    deviceAccountsMap[key] = acc;
+    final prefix =
+        acc.kind == AccountKind.google ? 'Google' : 'Microsoft 365';
+    choices[key] = '$prefix · ${acc.name} (${acc.contactCount})';
+  }
+  if (session.isGoogleSignedIn && !session.googleDemoMode) {
+    choices['google'] = 'Google Cloud · ${session.googleEmail}';
+  }
+  if (session.isMicrosoftSignedIn && !session.microsoftDemoMode) {
+    choices['microsoft'] = 'Microsoft Cloud · ${session.microsoftEmail}';
+  }
+  choices['local'] = 'Trên máy · AppContact';
+  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    choices['system'] = 'Danh bạ hệ thống · Chọn nơi lưu';
+  }
+
+  final savedKey = ctrl.lastSaveAccountKey;
+  var target = (savedKey != null && choices.containsKey(savedKey))
+      ? savedKey
+      : (deviceAccountsMap.isNotEmpty
+          ? deviceAccountsMap.keys.first
+          : 'local');
+  var busy = false, error = '', approved = '';
   final result = await showModalBottomSheet<bool>(
     context: context,
     useSafeArea: true,
@@ -488,7 +511,23 @@ Future<bool> addPerson(
           });
           var message = 'Đã lưu vào ${choices[target]!}';
           try {
-            if (target == 'system') {
+            await ctrl.setLastSaveAccountKey(target);
+            if (target.startsWith('dev:')) {
+              final acc = deviceAccountsMap[target]!;
+              final ok = await ctrl.createDeviceAccountContact(
+                account: acc,
+                name: n,
+                phone: ph,
+                email: mail,
+              );
+              if (!ok) {
+                if (ctx.mounted) {
+                  fail('Chưa ghi được vào tài khoản ${acc.name}. Kiểm tra quyền Danh bạ.');
+                }
+                return;
+              }
+              message = 'Đã lưu vào ${acc.name}';
+            } else if (target == 'system') {
               final id = await fc.FlutterContacts.native.showCreator(
                 contact: fc.Contact(
                   name: fc.Name(first: n),

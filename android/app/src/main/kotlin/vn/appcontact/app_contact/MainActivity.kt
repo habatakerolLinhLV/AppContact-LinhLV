@@ -4,6 +4,7 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
+import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.Settings
 import android.telecom.TelecomManager
 import androidx.core.app.ActivityCompat
@@ -31,11 +33,14 @@ class MainActivity : FlutterActivity() {
     private val pickFileRequestCode = 4301
     private val callPermissionRequestCode = 4302
     private val simListPermissionRequestCode = 4303
+    private val writeContactsPermissionRequestCode = 4304
     private var pendingFileResult: MethodChannel.Result? = null
     private var pendingCallPhone: String? = null
     private var pendingCallSimIndex: Int? = null
     private var pendingCallResult: MethodChannel.Result? = null
     private var pendingSimListResult: MethodChannel.Result? = null
+    private var pendingInsertArgs: Map<String, String>? = null
+    private var pendingInsertResult: MethodChannel.Result? = null
 
     private var accountsChannel: MethodChannel? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -198,6 +203,31 @@ class MainActivity : FlutterActivity() {
                     val pkg = call.argument<String>("package") ?: ""
                     val intent = packageManager.getLaunchIntentForPackage(pkg)
                     result.success(intent != null && startSafely(intent))
+                }
+                "insertSystemContact" -> {
+                    val accountName = call.argument<String>("accountName") ?: ""
+                    val accountType = call.argument<String>("accountType") ?: ""
+                    val name = call.argument<String>("name") ?: ""
+                    val phone = call.argument<String>("phone") ?: ""
+                    val email = call.argument<String>("email") ?: ""
+                    val args = mapOf(
+                        "accountName" to accountName,
+                        "accountType" to accountType,
+                        "name" to name,
+                        "phone" to phone,
+                        "email" to email
+                    )
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                        runInBackground(result) { performInsertSystemContact(args) }
+                    } else {
+                        pendingInsertArgs = args
+                        pendingInsertResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.WRITE_CONTACTS),
+                            writeContactsPermissionRequestCode
+                        )
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -495,6 +525,89 @@ class MainActivity : FlutterActivity() {
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
                 cb.success(if (granted) readAvailableSims() else emptyList<Map<String, Any>>())
             }
+            writeContactsPermissionRequestCode -> {
+                val cb = pendingInsertResult
+                val args = pendingInsertArgs
+                pendingInsertResult = null
+                pendingInsertArgs = null
+                if (cb == null || args == null) return
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    runInBackground(cb) { performInsertSystemContact(args) }
+                } else {
+                    cb.error("PERMISSION_DENIED", "WRITE_CONTACTS denied", null)
+                }
+            }
         }
+    }
+
+    private fun performInsertSystemContact(args: Map<String, String>): String {
+        val accountName = args["accountName"] ?: ""
+        val accountType = args["accountType"] ?: ""
+        val name = args["name"] ?: ""
+        val phone = args["phone"] ?: ""
+        val email = args["email"] ?: ""
+
+        val ops = ArrayList<ContentProviderOperation>()
+        val rawBuilder = ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+        if (accountName.isNotEmpty() && accountType.isNotEmpty()) {
+            rawBuilder
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, accountName)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, accountType)
+        } else {
+            rawBuilder
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+        }
+        ops.add(rawBuilder.build())
+
+        if (name.isNotEmpty()) {
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                    .withValue(ContactsContract.Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+                    .withValue(StructuredName.DISPLAY_NAME, name)
+                    .build()
+            )
+        }
+        if (phone.isNotEmpty()) {
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                    .withValue(ContactsContract.Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
+                    .withValue(Phone.NUMBER, phone)
+                    .withValue(Phone.TYPE, Phone.TYPE_MOBILE)
+                    .build()
+            )
+        }
+        if (email.isNotEmpty()) {
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                    .withValue(ContactsContract.Data.MIMETYPE, Email.CONTENT_ITEM_TYPE)
+                    .withValue(Email.ADDRESS, email)
+                    .withValue(Email.TYPE, Email.TYPE_WORK)
+                    .build()
+            )
+        }
+
+        val res = contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+        val rawId = res.firstOrNull()?.uri?.lastPathSegment ?: System.currentTimeMillis().toString()
+
+        if (accountName.isNotEmpty() && accountType.isNotEmpty()) {
+            try {
+                val extras = Bundle().apply {
+                    putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                    putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                }
+                ContentResolver.requestSync(
+                    Account(accountName, accountType),
+                    ContactsContract.AUTHORITY,
+                    extras
+                )
+            } catch (_: Exception) {
+            }
+        }
+        return rawId
     }
 }

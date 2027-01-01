@@ -227,6 +227,27 @@ class AndroidAccountsBridge {
     }
   }
 
+  Future<String?> insertSystemContact({
+    required String accountName,
+    required String accountType,
+    required String name,
+    required String phone,
+    String email = '',
+  }) async {
+    if (!isSupported) return null;
+    try {
+      return await _channel.invokeMethod<String>('insertSystemContact', {
+        'accountName': accountName,
+        'accountType': accountType,
+        'name': name,
+        'phone': phone,
+        'email': email,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   static List<String> _cleanList(dynamic v) =>
       v is List ? v.whereType<String>().toList() : const [];
 

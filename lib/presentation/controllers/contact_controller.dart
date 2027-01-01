@@ -85,6 +85,7 @@ class ContactController extends ChangeNotifier {
   static const _kHideUnnamed = 'app_hide_unnamed';
   static const _kRecentQueries = 'app_recent_search_queries';
   static const _kRecentContactIds = 'app_recent_contact_ids';
+  static const _kLastSaveAccount = 'app_last_save_account_key';
 
   // Exact heights for O(1) A-Z jump, growing with the system text size.
   // Text in these widgets uses `height: textLineHeight`.
@@ -114,6 +115,7 @@ class ContactController extends ChangeNotifier {
   bool hideUnnamedContacts = false;
   List<String> recentSearchQueries = [];
   List<String> recentContactIds = [];
+  String? lastSaveAccountKey;
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
@@ -195,6 +197,7 @@ class ContactController extends ChangeNotifier {
     hideUnnamedContacts = prefs.getBool(_kHideUnnamed) ?? false;
     recentSearchQueries = prefs.getStringList(_kRecentQueries) ?? [];
     recentContactIds = prefs.getStringList(_kRecentContactIds) ?? [];
+    lastSaveAccountKey = prefs.getString(_kLastSaveAccount);
 
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
@@ -348,11 +351,10 @@ class ContactController extends ChangeNotifier {
 
   static int _scoreContact(AppContact c, String normQ, String digitsQ) {
     if (c.acronym == normQ) return 100;
-    final normName = AppContact.removeVietnameseDiacritics(c.displayName);
-    if (normName == normQ) return 98;
+    if (c.normalizedName == normQ) return 98;
     if (c.acronym.startsWith(normQ)) return 88;
-    if (normName.startsWith(normQ)) return 82;
-    for (final word in normName.split(' ')) {
+    if (c.normalizedName.startsWith(normQ)) return 82;
+    for (final word in c.normalizedWords) {
       if (word == normQ) return 78;
       if (word.startsWith(normQ)) return 70;
     }
@@ -360,6 +362,45 @@ class ContactController extends ChangeNotifier {
     if (c.acronym.contains(normQ)) return 55;
     return 40;
   }
+
+  Future<void> setLastSaveAccountKey(String key) async {
+    lastSaveAccountKey = key;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLastSaveAccount, key);
+  }
+
+  Future<bool> createDeviceAccountContact({
+    required DeviceAccount account,
+    required String name,
+    required String phone,
+    String email = '',
+  }) => _enqueue(() async {
+    final rawId = await _bridge.insertSystemContact(
+      accountName: account.name,
+      accountType: account.type,
+      name: name,
+      phone: phone,
+      email: email,
+    );
+    if (rawId == null) return false;
+    final src = AndroidAccountsBridge.sourceFor(account.type, account.name);
+    final contact = AppContact(
+      id: 'sys_$rawId',
+      displayName: name,
+      phoneNumber: phone,
+      email: email.isEmpty ? null : email,
+      sources: [src],
+      notes: 'Đồng bộ từ tài khoản ${account.name} trên máy.',
+      updatedAt: DateTime.now(),
+    )..prepareForList();
+    final updated = List<AppContact>.from(_allContacts)..add(contact);
+    updated.sort(
+      (a, b) => a.normalizedName.compareTo(b.normalizedName),
+    );
+    _setContacts(updated);
+    if (!_disposed) notifyListeners();
+    return true;
+  });
 
   List<AppContact> get recentContacts {
     if (recentContactIds.isEmpty || _allContacts.isEmpty) return const [];
