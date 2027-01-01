@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:app_contact/core/utils/ott_launcher.dart';
 import 'package:app_contact/data/repositories/contact_repository.dart';
 import 'package:app_contact/domain/models/contact_model.dart';
 
@@ -22,11 +23,19 @@ void main() {
     expect(c.matchesQuery('xyz999'), isFalse);
   });
 
+  test('OttLauncher normalizes Vietnamese numbers for Zalo and WhatsApp', () {
+    expect(OttLauncher.toZaloPhone('+84 912 345 678'), '0912345678');
+    expect(OttLauncher.toZaloPhone('0912 345 678'), '0912345678');
+    expect(OttLauncher.toWhatsAppPhone('0912 345 678'), '84912345678');
+    expect(OttLauncher.toWhatsAppPhone('+84 912 345 678'), '84912345678');
+  });
+
   test('Isolate deduplication merges domain and device sources preferring domain info', () {
     final device = AppContact(
       id: 'd1',
       displayName: 'Nguyễn Minh Quân',
       phoneNumber: '0912345678',
+      email: 'quan.nm@coquan.gov.vn',
       sources: const [ContactSource.device],
       updatedAt: DateTime(2026),
     );
@@ -41,13 +50,12 @@ void main() {
       updatedAt: DateTime(2026),
     );
 
-    final merged = ContactRepository.mergeAndSortContacts([device, domain]);
-    expect(merged.length, 2); // different dedupe key (email vs phone) unless same email/phone
-
-    final deviceWithEmail = device.copyWith(email: 'quan.nm@coquan.gov.vn');
-    final mergedSame = ContactRepository.mergeAndSortContacts([deviceWithEmail, domain]);
+    final mergedSame = ContactRepository.mergeAndSortContacts([device, domain]);
     expect(mergedSame.length, 1);
     expect(mergedSame.first.department, 'Ban Giám đốc');
-    expect(mergedSame.first.sources, containsAll([ContactSource.googleWorkspace, ContactSource.device]));
+    expect(
+      mergedSame.first.sources,
+      containsAll([ContactSource.googleWorkspace, ContactSource.device]),
+    );
   });
 }

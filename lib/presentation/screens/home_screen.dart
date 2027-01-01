@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/apple_theme.dart';
+import '../../core/utils/ott_launcher.dart';
 import '../../domain/models/contact_model.dart';
 import '../controllers/contact_controller.dart';
 import '../widgets/account_signin_sheet.dart';
 import '../widgets/contact_avatar.dart';
 import '../widgets/contact_detail_view.dart';
+import '../widgets/ott_icons.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -990,20 +992,28 @@ class _ContactRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: contact.sources.map((src) {
-                return Container(
-                  width: 7,
-                  height: 7,
-                  margin: const EdgeInsets.only(left: 3),
-                  decoration: BoxDecoration(
-                    color: ContactSource.color(src),
-                    shape: BoxShape.circle,
-                  ),
-                );
-              }).toList(),
-            ),
+            if (contact.phoneNumber != null && contact.phoneNumber!.isNotEmpty)
+              AppleQuickOttBar(
+                onSelectedBlueBackground: false,
+                onCall: () => OttLauncher.callPhone(contact.phoneNumber!),
+                onZalo: () => OttLauncher.openZalo(contact.phoneNumber!),
+                onWhatsApp: () => OttLauncher.openWhatsApp(contact.phoneNumber!),
+              )
+            else
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: contact.sources.map((src) {
+                  return Container(
+                    width: 7,
+                    height: 7,
+                    margin: const EdgeInsets.only(left: 3),
+                    decoration: BoxDecoration(
+                      color: ContactSource.color(src),
+                      shape: BoxShape.circle,
+                    ),
+                  );
+                }).toList(),
+              ),
           ],
         ),
       ),
