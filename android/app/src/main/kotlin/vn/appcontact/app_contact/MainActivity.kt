@@ -256,9 +256,9 @@ class MainActivity : FlutterActivity() {
                 val d1 = c.getString(iD1)
                 when (c.getString(iMime)) {
                     Phone.CONTENT_ITEM_TYPE ->
-                        if (m["phone"] == null && !d1.isNullOrBlank()) m["phone"] = d1
+                        if (!d1.isNullOrBlank()) addValue(m, "phones", d1)
                     Email.CONTENT_ITEM_TYPE ->
-                        if (m["email"] == null && !d1.isNullOrBlank()) m["email"] = d1
+                        if (!d1.isNullOrBlank()) addValue(m, "emails", d1)
                     Organization.CONTENT_ITEM_TYPE -> {
                         if (m["company"] == null) m["company"] = d1
                         if (m["title"] == null) m["title"] = c.getString(iD4)
@@ -269,6 +269,11 @@ class MainActivity : FlutterActivity() {
         }
 
         return byRaw.values.toList()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun addValue(m: HashMap<String, Any?>, key: String, value: String) {
+        (m.getOrPut(key) { mutableListOf<String>() } as MutableList<String>).add(value)
     }
 
     /** Lists system accounts (with the number of contacts each one syncs). */

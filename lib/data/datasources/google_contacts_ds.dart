@@ -136,18 +136,20 @@ class GoogleContactsDataSource {
     final orgs = (p['organizations'] as List?) ?? [];
     final photos = (p['photos'] as List?) ?? [];
 
-    final email = emails.isNotEmpty ? emails.first['value'] as String? : null;
-    final phone = phones.isNotEmpty ? phones.first['value'] as String? : null;
+    List<String> values(List list) =>
+        list.map((e) => e['value']).whereType<String>().toList();
+    final emailList = AppContact.uniqueEmails(values(emails));
+    final phoneList = AppContact.sortPhones(values(phones));
     final photoUrl = photos.isNotEmpty ? photos.first['url'] as String? : null;
     final displayName = names.isNotEmpty
         ? (names.first['displayName'] as String? ?? 'Không tên')
-        : (email ?? phone ?? 'Không tên');
+        : (emailList.firstOrNull ?? phoneList.firstOrNull ?? 'Không tên');
 
     return AppContact(
       id: '${source}_$resourceName',
       displayName: displayName,
-      email: email,
-      phoneNumber: phone,
+      emails: emailList,
+      phones: phoneList,
       department: orgs.isNotEmpty ? orgs.first['department'] as String? : null,
       jobTitle: orgs.isNotEmpty ? orgs.first['title'] as String? : null,
       officeLocation: orgs.isNotEmpty ? orgs.first['location'] as String? : null,

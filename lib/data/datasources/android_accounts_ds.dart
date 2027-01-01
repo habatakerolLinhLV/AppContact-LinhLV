@@ -116,12 +116,14 @@ class AndroidAccountsBridge {
         final m = Map<String, dynamic>.from(item as Map);
         final accountName = m['accountName'] as String?;
         final accountType = m['accountType'] as String?;
-        final phone = _clean(m['phone']);
-        final email = _clean(m['email']);
+        final phones = AppContact.sortPhones(_cleanList(m['phones']));
+        final emails = AppContact.uniqueEmails(_cleanList(m['emails']));
         final company = _clean(m['company']);
         final title = _clean(m['title']);
         final dept = _clean(m['department']);
-        final name = _clean(m['name']) ?? phone ?? email;
+        final name = _clean(m['name']) ??
+            phones.firstOrNull ??
+            emails.firstOrNull;
         if (name == null) continue;
 
         final source = sourceFor(accountType, accountName);
@@ -129,8 +131,8 @@ class AndroidAccountsBridge {
           AppContact(
             id: 'sys_${m['rawId']}',
             displayName: name,
-            phoneNumber: phone,
-            email: email,
+            phones: phones,
+            emails: emails,
             department: dept ?? (source == ContactSource.device ? null : company),
             jobTitle: title ?? (source == ContactSource.device ? company : null),
             sources: [source],
@@ -216,6 +218,9 @@ class AndroidAccountsBridge {
       return false;
     }
   }
+
+  static List<String> _cleanList(dynamic v) =>
+      v is List ? v.whereType<String>().toList() : const [];
 
   static String? _clean(dynamic v) {
     if (v is! String) return null;

@@ -82,8 +82,8 @@ class FileImportDataSource {
       if (!block.toUpperCase().contains('BEGIN:VCARD')) continue;
 
       String? name;
-      String? phone;
-      String? email;
+      final phones = <String>[];
+      final emails = <String>[];
       String? department;
       String? title;
 
@@ -97,11 +97,10 @@ class FileImportDataSource {
 
         if (key == 'FN' || key.startsWith('FN;')) {
           name ??= value;
-        } else if ((key == 'TEL' || key.startsWith('TEL;')) && phone == null) {
-          phone = value;
-        } else if ((key == 'EMAIL' || key.startsWith('EMAIL;')) &&
-            email == null) {
-          email = value;
+        } else if (key == 'TEL' || key.startsWith('TEL;')) {
+          phones.add(value);
+        } else if (key == 'EMAIL' || key.startsWith('EMAIL;')) {
+          emails.add(value);
         } else if ((key == 'ORG' || key.startsWith('ORG;')) &&
             department == null) {
           department = value.replaceAll(';', ' · ').trim();
@@ -111,13 +110,15 @@ class FileImportDataSource {
         }
       }
 
+      final phone = AppContact.sortPhones(phones).firstOrNull;
+      final email = emails.firstOrNull;
       if (name != null || phone != null || email != null) {
         results.add(
           AppContact(
             id: 'import_vcf_${idx}_${(email ?? phone ?? name).hashCode}',
             displayName: name ?? email ?? phone ?? 'Liên hệ',
-            phoneNumber: phone,
-            email: email,
+            phones: phones,
+            emails: emails,
             department: department,
             jobTitle: title,
             sources: const [ContactSource.microsoft365],
@@ -151,12 +152,21 @@ class FileImportDataSource {
     }
 
     final nameIdx = findCol(['ho ten', 'ho va ten', 'display name', 'full name', 'name', 'ten']);
-    final phoneIdx = findCol(['dien thoai', 'sdt', 'mobile', 'phone', 'so dt']);
-    final emailIdx = findCol(['email', 'e-mail', 'mail']);
+    List<int> findCols(List<String> candidates) => [
+          for (var i = 0; i < headers.length; i++)
+            if (candidates.any(headers[i].contains) &&
+                !headers[i].contains('type') &&
+                !headers[i].contains('label'))
+              i,
+        ];
+
+    final phoneCols =
+        findCols(['dien thoai', 'sdt', 'mobile', 'phone', 'so dt']);
+    final emailCols = findCols(['email', 'e-mail', 'mail']);
     final deptIdx = findCol(['phong ban', 'don vi', 'department', 'org', 'bo phan']);
     final titleIdx = findCol(['chuc vu', 'chuc danh', 'job title', 'title']);
 
-    if (nameIdx < 0 && phoneIdx < 0 && emailIdx < 0) return [];
+    if (nameIdx < 0 && phoneCols.isEmpty && emailCols.isEmpty) return [];
 
     final now = DateTime.now();
     final results = <AppContact>[];
@@ -169,16 +179,18 @@ class FileImportDataSource {
               : null;
 
       final name = pick(nameIdx);
-      final phone = pick(phoneIdx);
-      final email = pick(emailIdx);
+      final phones = [for (final i in phoneCols) ?pick(i)];
+      final emails = [for (final i in emailCols) ?pick(i)];
+      final phone = AppContact.sortPhones(phones).firstOrNull;
+      final email = emails.firstOrNull;
       if (name == null && phone == null && email == null) continue;
 
       results.add(
         AppContact(
           id: 'import_csv_${i}_${(email ?? phone ?? name).hashCode}',
           displayName: name ?? email ?? phone ?? 'Liên hệ',
-          phoneNumber: phone,
-          email: email,
+          phones: phones,
+          emails: emails,
           department: pick(deptIdx),
           jobTitle: pick(titleIdx),
           sources: const [ContactSource.microsoft365],

@@ -18,6 +18,8 @@ class AppContactApp extends StatefulWidget {
 
 class _AppContactAppState extends State<AppContactApp> {
   final ContactController _controller = ContactController();
+  late final ThemeData _light = AppleTheme.light();
+  late final ThemeData _dark = AppleTheme.dark();
 
   @override
   void initState() {
@@ -33,16 +35,18 @@ class _AppContactAppState extends State<AppContactApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: _controller.themeModeListenable,
+      // HomeScreen listens to the controller itself.
+      child: HomeScreen(controller: _controller),
+      builder: (context, themeMode, home) {
         return MaterialApp(
           title: 'AppContact',
           debugShowCheckedModeBanner: false,
-          themeMode: _controller.themeMode,
-          theme: AppleTheme.light(),
-          darkTheme: AppleTheme.dark(),
-          home: HomeScreen(controller: _controller),
+          themeMode: themeMode,
+          theme: _light,
+          darkTheme: _dark,
+          home: home,
         );
       },
     );

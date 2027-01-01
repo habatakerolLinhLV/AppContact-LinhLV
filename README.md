@@ -54,3 +54,25 @@ Khi cài file `AppContact-android-release.apk` lần đầu (chưa nhập OAuth 
   flutter pub get
   flutter build ipa --release
   ```
+
+---
+
+## 4. Ký APK trên GitHub Actions
+
+Vào **Settings → Secrets and variables → Actions → New repository secret** và tạo 4 secret:
+
+| Tên | Giá trị |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | File keystore đã mã hóa base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | `storePassword` trong `android/key.properties` |
+| `ANDROID_KEY_ALIAS` | `keyAlias` |
+| `ANDROID_KEY_PASSWORD` | `keyPassword` |
+
+Mã hóa base64:
+
+- Windows (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("duong\dan\file.jks")) | Set-Clipboard`
+- macOS: `base64 -i file.jks | pbcopy`
+- Linux: `base64 -w0 file.jks`
+
+Không commit file keystore hay `key.properties` vào repo. Giữ một bản sao lưu keystore ở nơi an toàn: mất khóa thì không phát hành được bản cập nhật cài đè.
+

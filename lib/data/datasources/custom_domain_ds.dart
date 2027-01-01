@@ -42,11 +42,10 @@ class CustomDomainDataSource {
               'Nhân sự')
           .toString();
       final email = (m['email'] ?? m['mail'] ?? m['userPrincipalName'])?.toString();
-      final phone = (m['phoneNumber'] ??
-              m['phone'] ??
-              m['mobilePhone'] ??
-              m['mobile'])
-          ?.toString();
+      final phones = [
+        for (final k in ['mobilePhone', 'mobile', 'phoneNumber', 'phone'])
+          ?m[k]?.toString(),
+      ];
       final dept = (m['department'] ?? m['dept'] ?? m['unit'])?.toString();
       final title = (m['jobTitle'] ?? m['title'] ?? m['position'])?.toString();
       final office = (m['officeLocation'] ?? m['office'])?.toString();
@@ -56,7 +55,7 @@ class CustomDomainDataSource {
         id: 'custom_${m['id'] ?? email ?? name.hashCode}',
         displayName: name,
         email: email,
-        phoneNumber: phone,
+        phones: phones,
         department: dept,
         jobTitle: title,
         officeLocation: office,

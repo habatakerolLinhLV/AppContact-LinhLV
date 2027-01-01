@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/apple_theme.dart';
@@ -26,6 +29,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _mobileScrollCtrl = ScrollController();
   int _mobileTabIndex = 0; // 0 = Tất cả, 1 = Cơ quan
   String? _activeIndexLetter;
+  final GlobalKey _listSliverKey = GlobalKey();
 
   @override
   void initState() {
@@ -55,20 +59,37 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  /// O(1) instant jump to any A-Z section using precomputed exact row offsets.
-  void _jumpToLetter(String letter, FlatContactView view, double topSliversHeight) {
+  /// O(1) jump to any A-Z section. The height above the list is read from the
+  /// laid-out sliver, so banner, favourites and text size are all accounted for.
+  void _jumpToLetter(String letter, FlatContactView view) {
     if (_activeIndexLetter != letter) {
       HapticFeedback.selectionClick();
       setState(() => _activeIndexLetter = letter);
     }
-    final sectionOffset = view.letterOffsets[letter];
-    if (sectionOffset == null || !_mobileScrollCtrl.hasClients) return;
-    final target = (topSliversHeight + sectionOffset).clamp(
-      0.0,
-      _mobileScrollCtrl.position.maxScrollExtent,
+    final scaler = MediaQuery.textScalerOf(context);
+    final sectionOffset = view.letterOffset(
+      letter,
+      headerHeight: ContactController.headerHeightFor(scaler),
+      rowHeight: ContactController.rowHeightFor(scaler),
     );
+    final sliver = _listSliverKey.currentContext?.findRenderObject();
+    if (sectionOffset == null ||
+        sliver is! RenderSliver ||
+        !_mobileScrollCtrl.hasClients) {
+      return;
+    }
+    // Keep the section header below the pinned navigation bar.
+    final pinnedBar =
+        kMinInteractiveDimensionCupertino + MediaQuery.paddingOf(context).top;
+    final target = (sliver.constraints.precedingScrollExtent +
+            _listTopPadding +
+            sectionOffset -
+            pinnedBar)
+        .clamp(0.0, _mobileScrollCtrl.position.maxScrollExtent);
     _mobileScrollCtrl.jumpTo(target);
   }
+
+  static const double _listTopPadding = 4;
 
   @override
   Widget build(BuildContext context) {
@@ -260,7 +281,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       : ListView.builder(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(8),
-                          itemExtent: ContactController.rowHeight,
+                          itemExtent: ContactController.rowHeightFor(
+                            MediaQuery.textScalerOf(context),
+                          ),
                           addAutomaticKeepAlives: false,
                           cacheExtent: 600,
                           itemCount: list.length,
@@ -314,10 +337,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final showBanner = !ctrl.session.hasAnyDomain;
     final showFavorites = favorites.isNotEmpty && ctrl.searchQuery.isEmpty;
 
-    // Approximate top sliver height above the A-Z list for accurate O(1) jump
-    final topSliversHeight = 96.0 +
-        (showBanner ? 74.0 : 0.0) +
-        (showFavorites ? 114.0 : 0.0);
+    final scaler = MediaQuery.textScalerOf(context);
+    final headerHeight = ContactController.headerHeightFor(scaler);
 
     const pills = [
       'all',
@@ -408,7 +429,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 10),
                       SizedBox(
-                        height: 32,
+                        height: math.max(32.0, scaler.scale(12) * 1.5 + 14),
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
                           physics: const BouncingScrollPhysics(),
@@ -522,7 +543,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         SizedBox(
-                          height: 82,
+                          height: math.max(82.0, scaler.scale(11) * 1.5 + 66),
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
@@ -578,7 +599,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 )
               else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 28, 24),
+                  key: _listSliverKey,
+                  padding: const EdgeInsets.fromLTRB(16, _listTopPadding, 28, 24),
                   sliver: SliverList.builder(
                     itemCount: view.entries.length,
                     addAutomaticKeepAlives: false,
@@ -587,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       final entry = view.entries[index];
                       return switch (entry) {
                         ContactSectionHeaderEntry(:final letter) => SizedBox(
-                            height: ContactController.headerHeight,
+                            height: headerHeight,
                             child: Align(
                               alignment: Alignment.bottomLeft,
                               child: Padding(
@@ -598,6 +620,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 child: Text(
                                   letter,
                                   style: TextStyle(
+                                    height: ContactController.textLineHeight,
                                     color: p.muted,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
@@ -638,7 +661,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     final idx = (details.localPosition.dy / 16)
                         .floor()
                         .clamp(0, view.letters.length - 1);
-                    _jumpToLetter(view.letters[idx], view, topSliversHeight);
+                    _jumpToLetter(view.letters[idx], view);
                   },
                   onVerticalDragEnd: (_) =>
                       setState(() => _activeIndexLetter = null),
@@ -648,7 +671,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       final active = _activeIndexLetter == l;
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => _jumpToLetter(l, view, topSliversHeight),
+                        onTap: () => _jumpToLetter(l, view),
                         child: SizedBox(
                           height: 16,
                           width: 20,
@@ -758,7 +781,9 @@ class _MobileFlatContactRow extends StatelessWidget {
           ),
         ),
         child: SizedBox(
-          height: ContactController.rowHeight,
+          height: ContactController.rowHeightFor(
+            MediaQuery.textScalerOf(context),
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 11),
             child: Row(
@@ -781,6 +806,7 @@ class _MobileFlatContactRow extends StatelessWidget {
                                 color: p.text,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
+                                height: ContactController.textLineHeight,
                               ),
                             ),
                           ),
@@ -799,7 +825,11 @@ class _MobileFlatContactRow extends StatelessWidget {
                           contact.subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.muted, fontSize: 12),
+                          style: TextStyle(
+                            color: p.muted,
+                            fontSize: 12,
+                            height: ContactController.textLineHeight,
+                          ),
                         ),
                     ],
                   ),
@@ -868,6 +898,7 @@ class _DesktopContactRow extends StatelessWidget {
                               color: selected ? Colors.white : p.text,
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
+                              height: ContactController.textLineHeight,
                             ),
                           ),
                         ),
@@ -891,6 +922,7 @@ class _DesktopContactRow extends StatelessWidget {
                         style: TextStyle(
                           color: selected ? Colors.white70 : p.muted,
                           fontSize: 12,
+                          height: ContactController.textLineHeight,
                         ),
                       ),
                   ],

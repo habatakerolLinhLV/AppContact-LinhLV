@@ -70,7 +70,7 @@ void main() {
     // 2,000 contacts + section headers flattened into 1D entries
     expect(view.contacts.length, 2000);
     expect(view.entries.length, greaterThan(2000));
-    expect(view.letterOffsets.containsKey('N'), isTrue);
+    expect(view.letterPositions.containsKey('N'), isTrue);
     ctrl.dispose();
   });
 

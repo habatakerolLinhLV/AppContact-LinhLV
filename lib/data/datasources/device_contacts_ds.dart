@@ -39,16 +39,18 @@ class DeviceContactsDataSource {
 
       final now = DateTime.now();
       return raw.map((c) {
-        final phone = c.phones.isNotEmpty ? c.phones.first.number : null;
-        final email = c.emails.isNotEmpty ? c.emails.first.address : null;
+        final phones =
+            AppContact.sortPhones(c.phones.map((e) => e.number));
+        final emails =
+            AppContact.uniqueEmails(c.emails.map((e) => e.address));
         final org = c.organizations.isNotEmpty ? c.organizations.first : null;
         final name = (c.displayName ?? '').trim();
 
         return AppContact(
           id: 'device_${c.id ?? name.hashCode}',
-          displayName: name.isEmpty ? (phone ?? email ?? 'Không tên') : name,
-          phoneNumber: phone,
-          email: email,
+          displayName: name.isEmpty ? (phones.firstOrNull ?? emails.firstOrNull ?? 'Không tên') : name,
+          phones: phones,
+          emails: emails,
           department: org?.departmentName,
           jobTitle: org?.jobTitle ?? org?.name,
           sources: const [ContactSource.device],

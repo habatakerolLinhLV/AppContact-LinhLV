@@ -140,32 +140,50 @@ class ContactRepository {
       return aPrio.compareTo(bPrio);
     });
 
-    final merged = <String, AppContact>{};
+    // Two records are the same person when they share an email, or share a
+    // phone number AND have matching names (colleagues often share a
+    // switchboard number).
+    final merged = <AppContact>[];
+    final byEmail = <String, int>{};
+    final byPhone = <String, List<int>>{};
+
     for (final item in copy) {
-      final key = _dedupeKey(item);
-      if (!merged.containsKey(key)) {
-        merged[key] = item;
+      int? match;
+      for (final e in item.emails) {
+        match ??= byEmail[e.toLowerCase()];
+      }
+      for (final n in item.phones) {
+        for (final i in byPhone[AppContact.phoneKey(n)] ?? const <int>[]) {
+          if (match == null && _sameName(merged[i], item)) match = i;
+        }
+      }
+
+      final index = match ?? merged.length;
+      if (match == null) {
+        merged.add(item);
       } else {
-        final existing = merged[key]!;
-        final combinedSources = {...existing.sources, ...item.sources}.toList();
-        merged[key] = existing.copyWith(
-          phoneNumber: (existing.phoneNumber == null ||
-                  existing.phoneNumber!.isEmpty)
-              ? item.phoneNumber
-              : existing.phoneNumber,
-          email: (existing.email == null || existing.email!.isEmpty)
-              ? item.email
-              : existing.email,
+        final existing = merged[index];
+        merged[index] = existing.copyWith(
+          phones: [...existing.phones, ...item.phones],
+          emails: [...existing.emails, ...item.emails],
           department: existing.department ?? item.department,
           jobTitle: existing.jobTitle ?? item.jobTitle,
           officeLocation: existing.officeLocation ?? item.officeLocation,
           photoUrl: existing.photoUrl ?? item.photoUrl,
-          sources: combinedSources,
+          sources: {...existing.sources, ...item.sources}.toList(),
         );
+      }
+
+      for (final e in item.emails) {
+        byEmail[e.toLowerCase()] = index;
+      }
+      for (final n in item.phones) {
+        final list = byPhone.putIfAbsent(AppContact.phoneKey(n), () => []);
+        if (!list.contains(index)) list.add(index);
       }
     }
 
-    final sorted = merged.values.toList()
+    final sorted = merged.toList()
       ..sort(
         (a, b) => AppContact.removeVietnameseDiacritics(a.displayName)
             .compareTo(AppContact.removeVietnameseDiacritics(b.displayName)),
@@ -180,21 +198,17 @@ class ContactRepository {
     return sorted;
   }
 
-  static String _dedupeKey(AppContact c) {
-    final email = c.email?.trim().toLowerCase();
-    if (email != null && email.isNotEmpty) return 'email:$email';
-    final phone = _normalizePhone(c.phoneNumber);
-    if (phone != null && phone.isNotEmpty) return 'phone:$phone';
-    return 'id:${c.id}';
-  }
+  /// Ignores case, spacing and word order. Diacritics are only ignored when one
+  /// side was typed without any, so "Hùng" and "Hưng" stay separate.
+  static bool _sameName(AppContact a, AppContact b) {
+    String words(String s) =>
+        (s.toLowerCase().trim().split(RegExp(r'\s+'))..sort()).join(' ');
+    String plain(String s) => words(AppContact.removeVietnameseDiacritics(s));
 
-  static String? _normalizePhone(String? raw) {
-    if (raw == null) return null;
-    final digits = raw.replaceAll(RegExp(r'[^\d+]'), '');
-    if (digits.isEmpty) return null;
-    if (digits.startsWith('0') && digits.length >= 10) {
-      return '+84${digits.substring(1)}';
-    }
-    return digits;
+    final x = a.displayName, y = b.displayName;
+    if (words(x) == words(y)) return true;
+    bool unaccented(String s) =>
+        s.toLowerCase() == AppContact.removeVietnameseDiacritics(s);
+    return (unaccented(x) || unaccented(y)) && plain(x) == plain(y);
   }
 }

@@ -66,6 +66,8 @@ class ContactAvatar extends StatelessWidget {
     return Center(
       child: Text(
         contact.initials,
+        // Initials sit in a fixed-size circle.
+        textScaler: TextScaler.noScaling,
         style: TextStyle(
           color: Colors.white,
           fontSize: radius * 0.68,

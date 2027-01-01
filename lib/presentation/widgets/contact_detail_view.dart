@@ -46,6 +46,40 @@ class ContactDetailView extends StatelessWidget {
     );
   }
 
+  /// Lets the user pick which app to use for a specific number.
+  Future<void> _showPhoneActions(BuildContext context, String number) async {
+    final choice = await showCupertinoModalPopup<String>(
+      context: context,
+      builder: (sheet) => CupertinoActionSheet(
+        title: Text(number),
+        actions: [
+          for (final label in ['Gọi', 'Zalo', 'WhatsApp', 'Chép số'])
+            CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(sheet, label),
+              child: Text(label),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(sheet),
+          child: const Text('Huỷ'),
+        ),
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    switch (choice) {
+      case 'Gọi':
+        await _tryLaunch(
+            context, () => OttLauncher.callPhone(number), 'ứng dụng gọi');
+      case 'Zalo':
+        await _tryLaunch(context, () => OttLauncher.openZalo(number), 'Zalo');
+      case 'WhatsApp':
+        await _tryLaunch(
+            context, () => OttLauncher.openWhatsApp(number), 'WhatsApp');
+      default:
+        _copy(context, number, 'SĐT');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ApplePalette.of(context);
@@ -170,23 +204,24 @@ class ContactDetailView extends StatelessWidget {
             ),
             child: Column(
               children: [
-                if (hasPhone)
+                for (final (i, number) in contact.phones.indexed)
                   _InfoRow(
-                    label: 'di động',
-                    value: phone,
+                    label: AppContact.isMobile(number) ? 'di động' : 'số khác',
+                    value: number,
                     valueColor: p.blue,
-                    trailingText: 'Chép',
-                    onTap: () => _copy(context, phone, 'SĐT'),
+                    showTopDivider: i > 0,
+                    trailingText: 'Tuỳ chọn',
+                    onTap: () => _showPhoneActions(context, number),
                   ),
-                if (hasEmail)
+                for (final (i, address) in contact.emails.indexed)
                   _InfoRow(
                     label: 'email',
-                    value: email,
+                    value: address,
                     valueColor: p.blue,
-                    showTopDivider: hasPhone,
+                    showTopDivider: hasPhone || i > 0,
                     onTap: () => _tryLaunch(
                       context,
-                      () => OttLauncher.sendEmail(email),
+                      () => OttLauncher.sendEmail(address),
                       'ứng dụng Mail',
                     ),
                   ),

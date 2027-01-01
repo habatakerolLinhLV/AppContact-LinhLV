@@ -36,17 +36,17 @@ class MicrosoftContactsDataSource {
         for (final raw in users) {
           final u = Map<String, dynamic>.from(raw as Map);
           final businessPhones = (u['businessPhones'] as List?) ?? [];
-          final phone = (u['mobilePhone'] as String?) ??
-              (businessPhones.isNotEmpty
-                  ? businessPhones.first as String?
-                  : null);
+          final phones = <String>[
+            ?u['mobilePhone'] as String?,
+            ...businessPhones.whereType<String>(),
+          ];
 
           results.add(
             AppContact(
               id: 'ms_user_${u['id']}',
               displayName: (u['displayName'] as String?) ?? 'Nhân sự',
               email: u['mail'] as String?,
-              phoneNumber: phone,
+              phones: phones,
               department: u['department'] as String?,
               jobTitle: u['jobTitle'] as String?,
               officeLocation: u['officeLocation'] as String?,
@@ -84,19 +84,17 @@ class MicrosoftContactsDataSource {
           final emails = (p['scoredEmailAddresses'] as List?) ?? [];
           final phones = (p['phones'] as List?) ?? [];
 
-          final email = emails.isNotEmpty
-              ? (emails.first['address'] as String?)
-              : null;
-          final phone = phones.isNotEmpty
-              ? (phones.first['number'] as String?)
-              : null;
+          final emailList = AppContact.uniqueEmails(
+              emails.map((e) => e['address']).whereType<String>());
+          final phoneList =
+              phones.map((e) => e['number']).whereType<String>().toList();
 
           results.add(
             AppContact(
               id: 'ms_people_${p['id']}',
-              displayName: (p['displayName'] as String?) ?? (email ?? 'Đồng nghiệp'),
-              email: email,
-              phoneNumber: phone,
+              displayName: (p['displayName'] as String?) ?? (emailList.firstOrNull ?? 'Đồng nghiệp'),
+              emails: emailList,
+              phones: phoneList,
               department: p['department'] as String?,
               jobTitle: p['jobTitle'] as String?,
               officeLocation: p['officeLocation'] as String?,
@@ -135,20 +133,19 @@ class MicrosoftContactsDataSource {
           final emails = (c['emailAddresses'] as List?) ?? [];
           final businessPhones = (c['businessPhones'] as List?) ?? [];
 
-          final email = emails.isNotEmpty
-              ? (emails.first['address'] as String?)
-              : null;
-          final phone = (c['mobilePhone'] as String?) ??
-              (businessPhones.isNotEmpty
-                  ? businessPhones.first as String?
-                  : null);
+          final emailList = AppContact.uniqueEmails(
+              emails.map((e) => e['address']).whereType<String>());
+          final phones = <String>[
+            ?c['mobilePhone'] as String?,
+            ...businessPhones.whereType<String>(),
+          ];
 
           results.add(
             AppContact(
               id: 'ms_contact_${c['id']}',
-              displayName: (c['displayName'] as String?) ?? (email ?? 'Liên hệ'),
-              email: email,
-              phoneNumber: phone,
+              displayName: (c['displayName'] as String?) ?? (emailList.firstOrNull ?? 'Liên hệ'),
+              emails: emailList,
+              phones: phones,
               department: c['department'] as String?,
               jobTitle: c['jobTitle'] as String?,
               officeLocation: c['officeLocation'] as String?,

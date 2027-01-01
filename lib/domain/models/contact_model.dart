@@ -56,8 +56,11 @@ class ContactSource {
 class AppContact {
   final String id;
   final String displayName;
-  final String? phoneNumber;
-  final String? email;
+  /// All numbers, mobile first.
+  final List<String> phones;
+  final List<String> emails;
+  String? get phoneNumber => phones.isEmpty ? null : phones.first;
+  String? get email => emails.isEmpty ? null : emails.first;
   final String? department;
   final String? jobTitle;
   final String? officeLocation;
@@ -68,11 +71,12 @@ class AppContact {
 
   // Precomputed immutable fields for O(1) rendering and sub-millisecond search
   late final String _normalizedHaystack = removeVietnameseDiacritics(
-    '$displayName ${phoneNumber ?? ''} ${email ?? ''} ${department ?? ''} ${jobTitle ?? ''}',
+    '$displayName ${phones.join(' ')} ${emails.join(' ')} ${department ?? ''} ${jobTitle ?? ''}',
   );
   late final String acronym = _computeAcronym(displayName);
+  /// Digits of every number, space separated so a query cannot span two.
   late final String phoneDigits =
-      (phoneNumber ?? '').replaceAll(RegExp(r'[^\d]'), '');
+      phones.map((n) => n.replaceAll(RegExp(r'[^\d]'), '')).join(' ');
   late final String initials = _computeInitials(displayName);
   late final Color avatarColor = _computeAvatarColor(displayName);
   late final LinearGradient avatarGradient = _computeGradient(avatarColor);
@@ -90,8 +94,10 @@ class AppContact {
   AppContact({
     required this.id,
     required this.displayName,
-    this.phoneNumber,
-    this.email,
+    String? phoneNumber,
+    String? email,
+    List<String> phones = const [],
+    List<String> emails = const [],
     this.department,
     this.jobTitle,
     this.officeLocation,
@@ -99,7 +105,45 @@ class AppContact {
     required this.sources,
     this.notes,
     required this.updatedAt,
-  });
+  })  : phones = sortPhones([?phoneNumber, ...phones]),
+        emails = uniqueEmails([?email, ...emails]);
+
+  /// Canonical form for comparing numbers: +84 / 84 / 0 are the same.
+  static String phoneKey(String raw) {
+    var d = raw.replaceAll(RegExp(r'[^\d]'), '');
+    if (d.startsWith('00')) d = d.substring(2);
+    if (d.startsWith('0') && d.length >= 10) d = '84${d.substring(1)}';
+    return d;
+  }
+
+  /// Vietnamese mobile numbers: 03x, 05x, 07x, 08x, 09x (10 digits).
+  static bool isMobile(String raw) =>
+      RegExp(r'^84[35789]\d{8}$').hasMatch(phoneKey(raw));
+
+  /// De-duplicates and puts mobile numbers first, keeping the original order
+  /// otherwise, so Gọi / Zalo / WhatsApp do not default to an office line.
+  static List<String> sortPhones(Iterable<String> raw) {
+    final seen = <String>{};
+    final mobile = <String>[];
+    final other = <String>[];
+    for (final item in raw) {
+      final n = item.trim();
+      if (n.isEmpty) continue;
+      final key = phoneKey(n);
+      if (!seen.add(key.isEmpty ? n : key)) continue;
+      (isMobile(n) ? mobile : other).add(n);
+    }
+    return List.unmodifiable([...mobile, ...other]);
+  }
+
+  static List<String> uniqueEmails(Iterable<String> raw) {
+    final seen = <String>{};
+    return List.unmodifiable([
+      for (final item in raw)
+        if (item.trim().isNotEmpty && seen.add(item.trim().toLowerCase()))
+          item.trim(),
+    ]);
+  }
 
   /// Zero-allocation matcher against precomputed ASCII keys (< 0.5ms for 2,000+ contacts).
   bool matchesNormalizedQuery(String normalizedQuery, String queryDigits) {
@@ -205,6 +249,8 @@ class AppContact {
     String? displayName,
     String? phoneNumber,
     String? email,
+    List<String>? phones,
+    List<String>? emails,
     String? department,
     String? jobTitle,
     String? officeLocation,
@@ -216,8 +262,10 @@ class AppContact {
     return AppContact(
       id: id ?? this.id,
       displayName: displayName ?? this.displayName,
-      phoneNumber: phoneNumber ?? this.phoneNumber,
-      email: email ?? this.email,
+      phoneNumber: phoneNumber,
+      email: email,
+      phones: phones ?? this.phones,
+      emails: emails ?? this.emails,
       department: department ?? this.department,
       jobTitle: jobTitle ?? this.jobTitle,
       officeLocation: officeLocation ?? this.officeLocation,
@@ -235,6 +283,8 @@ class AppContact {
       'search_key': '$_normalizedHaystack $acronym $phoneDigits',
       'phone_number': phoneNumber,
       'email': email,
+      'phones_json': jsonEncode(phones),
+      'emails_json': jsonEncode(emails),
       'department': department,
       'job_title': jobTitle,
       'office_location': officeLocation,
@@ -253,6 +303,8 @@ class AppContact {
       displayName: map['display_name'] as String,
       phoneNumber: map['phone_number'] as String?,
       email: map['email'] as String?,
+      phones: _decodeList(map['phones_json']),
+      emails: _decodeList(map['emails_json']),
       department: map['department'] as String?,
       jobTitle: map['job_title'] as String?,
       officeLocation: map['office_location'] as String?,
@@ -264,6 +316,10 @@ class AppContact {
       ),
     );
   }
+
+  static List<String> _decodeList(Object? raw) => raw is String
+      ? (jsonDecode(raw) as List).cast<String>()
+      : const [];
 
   static String removeVietnameseDiacritics(String input) {
     const withDia =

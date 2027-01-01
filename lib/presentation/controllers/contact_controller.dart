@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,22 +38,33 @@ class FlatContactView {
     required this.contacts,
     required this.entries,
     required this.letters,
-    required this.letterOffsets,
+    required this.letterPositions,
   });
 
   static const empty = FlatContactView(
     contacts: [],
     entries: [],
     letters: [],
-    letterOffsets: {},
+    letterPositions: {},
   );
 
   final List<AppContact> contacts;
   final List<ContactListEntry> entries;
   final List<String> letters;
 
-  /// Precomputed scroll pixel offset for every A-Z letter header for O(1) instant jump.
-  final Map<String, double> letterOffsets;
+  /// Headers and rows preceding each A-Z header. Stored as counts because the
+  /// pixel height depends on the system text size.
+  final Map<String, ({int headers, int rows})> letterPositions;
+
+  double? letterOffset(
+    String letter, {
+    required double headerHeight,
+    required double rowHeight,
+  }) {
+    final pos = letterPositions[letter];
+    if (pos == null) return null;
+    return pos.headers * headerHeight + pos.rows * rowHeight;
+  }
 }
 
 class ContactController extends ChangeNotifier {
@@ -67,11 +80,22 @@ class ContactController extends ChangeNotifier {
   static const _kThemeMode = 'app_theme_mode';
   static const _kFavoriteIds = 'app_favorite_contact_ids';
 
-  // Fixed exact heights for O(1) A-Z jump & ultra-fast layout
-  static const double headerHeight = 32.0;
-  static const double rowHeight = 60.0;
+  // Exact heights for O(1) A-Z jump, growing with the system text size.
+  // Text in these widgets uses `height: textLineHeight`.
+  static const double textLineHeight = 1.3;
+  static double headerHeightFor(TextScaler s) =>
+      math.max(32.0, (s.scale(13) * textLineHeight + 10).ceilToDouble());
+  static double rowHeightFor(TextScaler s) => math.max(
+        60.0,
+        ((s.scale(15) + s.scale(12)) * textLineHeight + 18).ceilToDouble(),
+      );
 
-  ThemeMode themeMode = ThemeMode.system;
+  /// Separate from [notifyListeners] so the app root only rebuilds on theme
+  /// changes, not on every search keystroke.
+  final ValueNotifier<ThemeMode> themeModeListenable =
+      ValueNotifier(ThemeMode.system);
+  ThemeMode get themeMode => themeModeListenable.value;
+  set themeMode(ThemeMode mode) => themeModeListenable.value = mode;
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
@@ -203,8 +227,8 @@ class ContactController extends ChangeNotifier {
 
     final entries = <ContactListEntry>[];
     final letters = <String>[];
-    final letterOffsets = <String, double>{};
-    double offset = 0;
+    final letterPositions = <String, ({int headers, int rows})>{};
+    var rows = 0;
 
     final grouped = <String, List<AppContact>>{};
     for (final c in filtered) {
@@ -215,9 +239,8 @@ class ContactController extends ChangeNotifier {
     for (final letter in sortedLetters) {
       final group = grouped[letter]!;
       letters.add(letter);
-      letterOffsets[letter] = offset;
+      letterPositions[letter] = (headers: letters.length - 1, rows: rows);
       entries.add(ContactSectionHeaderEntry(letter));
-      offset += headerHeight;
 
       for (var i = 0; i < group.length; i++) {
         entries.add(
@@ -227,15 +250,15 @@ class ContactController extends ChangeNotifier {
             isLastInGroup: i == group.length - 1,
           ),
         );
-        offset += rowHeight;
       }
+      rows += group.length;
     }
 
     return FlatContactView(
       contacts: filtered,
       entries: entries,
       letters: letters,
-      letterOffsets: letterOffsets,
+      letterPositions: letterPositions,
     );
   }
 
@@ -483,6 +506,7 @@ class ContactController extends ChangeNotifier {
   void dispose() {
     _resumeListener?.dispose();
     _bridge.setOnContactsChanged(null);
+    themeModeListenable.dispose();
     super.dispose();
   }
 

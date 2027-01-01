@@ -96,4 +96,32 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
       containsAll([ContactSource.googleWorkspace, ContactSource.device]),
     );
   });
+
+  AppContact person(String id, String name, List<String> phones) => AppContact(
+        id: id,
+        displayName: name,
+        phones: phones,
+        sources: const [ContactSource.device],
+        updatedAt: DateTime(2027),
+      );
+
+  test('Shared switchboard numbers do not merge different people', () {
+    final merged = ContactRepository.mergeAndSortContacts([
+      person('1', 'Nguyễn Văn Hùng', ['024 3944 8688']),
+      person('2', 'Nguyễn Văn Hưng', ['024 3944 8688']),
+      person('3', 'Trần Thu Hà', ['024 3944 8688']),
+    ]);
+    expect(merged.length, 3);
+  });
+
+  test('Same person merges and keeps every number, mobile first', () {
+    final merged = ContactRepository.mergeAndSortContacts([
+      person('1', 'Trần Thu Hà', ['024 3944 8688', '0983 221 409']),
+      person('2', 'Ha Tran Thu', ['+84 983 221 409', '0912 000 111']),
+    ]);
+    expect(merged.length, 1);
+    expect(merged.first.phones,
+        ['0983 221 409', '0912 000 111', '024 3944 8688']);
+    expect(AppContact.fromMap(merged.first.toMap()).phones, merged.first.phones);
+  });
 }

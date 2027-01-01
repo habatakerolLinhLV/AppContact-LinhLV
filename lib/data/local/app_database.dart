@@ -29,7 +29,7 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE contacts (
@@ -38,6 +38,8 @@ class AppDatabase {
             search_key TEXT NOT NULL,
             phone_number TEXT,
             email TEXT,
+            phones_json TEXT,
+            emails_json TEXT,
             department TEXT,
             job_title TEXT,
             office_location TEXT,
@@ -57,6 +59,10 @@ class AppDatabase {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await db.execute('ALTER TABLE contacts ADD COLUMN photo_url TEXT');
+        }
+        if (oldVersion < 3) {
+          await db.execute('ALTER TABLE contacts ADD COLUMN phones_json TEXT');
+          await db.execute('ALTER TABLE contacts ADD COLUMN emails_json TEXT');
         }
       },
     );

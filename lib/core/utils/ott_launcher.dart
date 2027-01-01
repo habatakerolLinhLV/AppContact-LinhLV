@@ -97,11 +97,11 @@ class OttLauncher {
             .join(' — '),
       );
     }
-    if (c.phoneNumber != null && c.phoneNumber!.isNotEmpty) {
-      lines.add('SĐT: ${c.phoneNumber}');
+    if (c.phones.isNotEmpty) {
+      lines.add('SĐT: ${c.phones.join(', ')}');
     }
-    if (c.email != null && c.email!.isNotEmpty) {
-      lines.add('Email: ${c.email}');
+    if (c.emails.isNotEmpty) {
+      lines.add('Email: ${c.emails.join(', ')}');
     }
     return lines.join('\n');
   }
