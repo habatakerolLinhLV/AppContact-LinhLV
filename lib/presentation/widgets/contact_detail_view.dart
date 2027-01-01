@@ -5,16 +5,24 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/apple_theme.dart';
 import '../../domain/models/contact_model.dart';
+import 'contact_avatar.dart';
 
 class ContactDetailView extends StatelessWidget {
   const ContactDetailView({
     super.key,
     required this.contact,
+    this.isFavorite = false,
+    this.onToggleFavorite,
+    this.enableHero = true,
   });
 
   final AppContact contact;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
+  final bool enableHero;
 
   Future<void> _launchAction(BuildContext context, Uri uri, String label) async {
+    HapticFeedback.mediumImpact();
     if (!await launchUrl(uri)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -25,6 +33,7 @@ class ContactDetailView extends StatelessWidget {
   }
 
   void _copy(BuildContext context, String text, String label) {
+    HapticFeedback.lightImpact();
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -41,32 +50,50 @@ class ContactDetailView extends StatelessWidget {
     final email = contact.email;
 
     return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
-          // Avatar & Name Header
-          CircleAvatar(
-            radius: 42,
-            backgroundColor: contact.avatarColor,
-            child: Text(
-              contact.initials,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 28,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          // Hero Gradient / Photo Avatar
+          ContactAvatar(
+            contact: contact,
+            radius: 44,
+            enableHero: enableHero,
           ),
-          const SizedBox(height: 12),
-          Text(
-            contact.displayName,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: p.text,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-            ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  contact.displayName,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 23,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+              ),
+              if (onToggleFavorite != null) ...[
+                const SizedBox(width: 6),
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(30, 30),
+                  onPressed: onToggleFavorite,
+                  child: Icon(
+                    isFavorite
+                        ? CupertinoIcons.star_fill
+                        : CupertinoIcons.star,
+                    size: 20,
+                    color: isFavorite ? const Color(0xFFFF9500) : p.muted,
+                  ),
+                ),
+              ],
+            ],
           ),
           if (contact.jobTitle != null || contact.department != null) ...[
             const SizedBox(height: 4),
@@ -124,7 +151,7 @@ class ContactDetailView extends StatelessWidget {
                 onTap: () => _launchAction(
                   context,
                   Uri(scheme: 'tel', path: phone),
-                  'cuộc gọi',
+                  'ứng dụng gọi mặc định',
                 ),
               ),
               const SizedBox(width: 8),
@@ -248,12 +275,12 @@ class _ActionPill extends StatelessWidget {
     return Expanded(
       child: InkWell(
         onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(13),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 11),
           decoration: BoxDecoration(
             color: p.card,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(13),
             border: Border.all(color: p.border),
           ),
           child: Column(

@@ -1,0 +1,13 @@
+# Keep Flutter & plugin classes safe during R8 shrinking
+-keep class io.flutter.app.** { *; }
+-keep class io.flutter.plugin.** { *; }
+-keep class io.flutter.util.** { *; }
+-keep class io.flutter.view.** { *; }
+-keep class io.flutter.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-keep class com.tekartik.sqflite.** { *; }
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class co.quis.flutter_contacts.** { *; }
+-dontwarn com.google.android.play.core.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

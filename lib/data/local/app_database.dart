@@ -29,7 +29,7 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE contacts (
@@ -41,6 +41,7 @@ class AppDatabase {
             department TEXT,
             job_title TEXT,
             office_location TEXT,
+            photo_url TEXT,
             sources_json TEXT NOT NULL,
             notes TEXT,
             updated_at INTEGER NOT NULL
@@ -52,6 +53,11 @@ class AppDatabase {
         await db.execute(
           'CREATE INDEX idx_contacts_name ON contacts(display_name)',
         );
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE contacts ADD COLUMN photo_url TEXT');
+        }
       },
     );
   }

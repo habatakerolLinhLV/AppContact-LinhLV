@@ -61,6 +61,7 @@ class AppContact {
   final String? department;
   final String? jobTitle;
   final String? officeLocation;
+  final String? photoUrl;
   final List<String> sources;
   final String? notes;
   final DateTime updatedAt;
@@ -73,6 +74,7 @@ class AppContact {
     this.department,
     this.jobTitle,
     this.officeLocation,
+    this.photoUrl,
     required this.sources,
     this.notes,
     required this.updatedAt,
@@ -90,9 +92,44 @@ class AppContact {
         .toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) {
-      return parts.first.substring(0, parts.first.length >= 2 ? 2 : 1).toUpperCase();
+      return parts.first
+          .substring(0, parts.first.length >= 2 ? 2 : 1)
+          .toUpperCase();
     }
     return (parts[parts.length - 2][0] + parts.last[0]).toUpperCase();
+  }
+
+  /// Acronym from every word in the name (e.g. "Nguyễn Minh Quân" -> "nmq").
+  String get acronym {
+    final norm = removeVietnameseDiacritics(displayName).trim();
+    if (norm.isEmpty) return '';
+    return norm
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0])
+        .join();
+  }
+
+  /// Digits-only phone number for instant 4-digit suffix search (e.g. "5678").
+  String get phoneDigits =>
+      (phoneNumber ?? '').replaceAll(RegExp(r'[^\d]'), '');
+
+  /// Ultra-fast multi-mode matcher: diacritic-free text, acronym ("nmq"),
+  /// or continuous phone digits ("5678").
+  bool matchesQuery(String rawQuery) {
+    final q = removeVietnameseDiacritics(rawQuery.trim());
+    if (q.isEmpty) return true;
+
+    final hay = removeVietnameseDiacritics(
+      '$displayName ${phoneNumber ?? ''} ${email ?? ''} ${department ?? ''} ${jobTitle ?? ''}',
+    );
+    if (hay.contains(q)) return true;
+    if (acronym.contains(q)) return true;
+
+    final qDigits = q.replaceAll(RegExp(r'[^\d]'), '');
+    if (qDigits.length >= 3 && phoneDigits.contains(qDigits)) return true;
+
+    return false;
   }
 
   Color get avatarColor {
@@ -107,6 +144,18 @@ class AppContact {
     ];
     final hash = displayName.codeUnits.fold<int>(0, (a, b) => a + b);
     return palette[hash % palette.length];
+  }
+
+  LinearGradient get avatarGradient {
+    final base = avatarColor;
+    final hsl = HSLColor.fromColor(base);
+    final lighter = hsl.withLightness((hsl.lightness + 0.12).clamp(0.0, 1.0)).toColor();
+    final darker = hsl.withLightness((hsl.lightness - 0.08).clamp(0.0, 1.0)).toColor();
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [lighter, darker],
+    );
   }
 
   String get groupLetter {
@@ -124,6 +173,7 @@ class AppContact {
     String? department,
     String? jobTitle,
     String? officeLocation,
+    String? photoUrl,
     List<String>? sources,
     String? notes,
     DateTime? updatedAt,
@@ -136,6 +186,7 @@ class AppContact {
       department: department ?? this.department,
       jobTitle: jobTitle ?? this.jobTitle,
       officeLocation: officeLocation ?? this.officeLocation,
+      photoUrl: photoUrl ?? this.photoUrl,
       sources: sources ?? this.sources,
       notes: notes ?? this.notes,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -147,13 +198,14 @@ class AppContact {
       'id': id,
       'display_name': displayName,
       'search_key': removeVietnameseDiacritics(
-        '$displayName ${phoneNumber ?? ''} ${email ?? ''} ${department ?? ''} ${jobTitle ?? ''}',
+        '$displayName $acronym $phoneDigits ${phoneNumber ?? ''} ${email ?? ''} ${department ?? ''} ${jobTitle ?? ''}',
       ),
       'phone_number': phoneNumber,
       'email': email,
       'department': department,
       'job_title': jobTitle,
       'office_location': officeLocation,
+      'photo_url': photoUrl,
       'sources_json': jsonEncode(sources),
       'notes': notes,
       'updated_at': updatedAt.millisecondsSinceEpoch,
@@ -171,6 +223,7 @@ class AppContact {
       department: map['department'] as String?,
       jobTitle: map['job_title'] as String?,
       officeLocation: map['office_location'] as String?,
+      photoUrl: map['photo_url'] as String?,
       sources: decoded,
       notes: map['notes'] as String?,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(

@@ -1,3 +1,6 @@
+import 'dart:isolate';
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import '../../core/auth/oauth_service.dart';
 import '../../domain/models/contact_model.dart';
 import '../datasources/demo_contacts_ds.dart';
@@ -27,7 +30,6 @@ class ContactRepository {
   Future<List<AppContact>> syncAll(DomainSession session) async {
     final futures = <Future<List<AppContact>>>[];
 
-    // 1. Google Workspace + Google Personal
     if (session.isGoogleSignedIn) {
       if (session.googleDemoMode || session.googleAccessToken == null) {
         futures.add(Future.value(DemoContactsDataSource.googleWorkspaceDemo()));
@@ -38,7 +40,6 @@ class ContactRepository {
       }
     }
 
-    // 2. Microsoft 365 / Entra ID
     if (session.isMicrosoftSignedIn) {
       if (session.microsoftDemoMode || session.microsoftAccessToken == null) {
         futures.add(Future.value(DemoContactsDataSource.microsoft365Demo()));
@@ -49,21 +50,31 @@ class ContactRepository {
       }
     }
 
-    // 3. Device / iCloud contacts (Android, iOS, macOS)
     futures.add(_deviceDs.fetchDeviceContacts());
 
     final batches = await Future.wait(futures);
     final allRaw = batches.expand((e) => e).toList();
 
-    // Sort so domain contacts come first (preferred metadata for deduplication)
-    allRaw.sort((a, b) {
+    // Offload deduplication & Vietnamese sorting to a background Isolate for 120Hz zero-jank UI
+    final result = kIsWeb
+        ? mergeAndSortContacts(allRaw)
+        : await Isolate.run(() => mergeAndSortContacts(allRaw));
+
+    await _db.replaceAllContacts(result);
+    return result;
+  }
+
+  /// Pure function executed inside a background Isolate.
+  static List<AppContact> mergeAndSortContacts(List<AppContact> allRaw) {
+    final copy = List<AppContact>.from(allRaw);
+    copy.sort((a, b) {
       final aPrio = a.isDomainContact ? 0 : 1;
       final bPrio = b.isDomainContact ? 0 : 1;
       return aPrio.compareTo(bPrio);
     });
 
     final merged = <String, AppContact>{};
-    for (final item in allRaw) {
+    for (final item in copy) {
       final key = _dedupeKey(item);
       if (!merged.containsKey(key)) {
         merged[key] = item;
@@ -71,7 +82,8 @@ class ContactRepository {
         final existing = merged[key]!;
         final combinedSources = {...existing.sources, ...item.sources}.toList();
         merged[key] = existing.copyWith(
-          phoneNumber: (existing.phoneNumber == null || existing.phoneNumber!.isEmpty)
+          phoneNumber: (existing.phoneNumber == null ||
+                  existing.phoneNumber!.isEmpty)
               ? item.phoneNumber
               : existing.phoneNumber,
           email: (existing.email == null || existing.email!.isEmpty)
@@ -80,22 +92,20 @@ class ContactRepository {
           department: existing.department ?? item.department,
           jobTitle: existing.jobTitle ?? item.jobTitle,
           officeLocation: existing.officeLocation ?? item.officeLocation,
+          photoUrl: existing.photoUrl ?? item.photoUrl,
           sources: combinedSources,
         );
       }
     }
 
-    final result = merged.values.toList()
+    return merged.values.toList()
       ..sort(
         (a, b) => AppContact.removeVietnameseDiacritics(a.displayName)
             .compareTo(AppContact.removeVietnameseDiacritics(b.displayName)),
       );
-
-    await _db.replaceAllContacts(result);
-    return result;
   }
 
-  String _dedupeKey(AppContact c) {
+  static String _dedupeKey(AppContact c) {
     final email = c.email?.trim().toLowerCase();
     if (email != null && email.isNotEmpty) return 'email:$email';
     final phone = _normalizePhone(c.phoneNumber);
@@ -103,7 +113,7 @@ class ContactRepository {
     return 'id:${c.id}';
   }
 
-  String? _normalizePhone(String? raw) {
+  static String? _normalizePhone(String? raw) {
     if (raw == null) return null;
     final digits = raw.replaceAll(RegExp(r'[^\d+]'), '');
     if (digits.isEmpty) return null;

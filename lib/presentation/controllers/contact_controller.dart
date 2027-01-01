@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
 import '../../data/repositories/contact_repository.dart';
@@ -16,12 +18,14 @@ class ContactController extends ChangeNotifier {
   final OAuthService _auth;
 
   static const _kThemeMode = 'app_theme_mode';
+  static const _kFavoriteIds = 'app_favorite_contact_ids';
 
   ThemeMode themeMode = ThemeMode.system;
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
   List<AppContact> _allContacts = [];
+  Set<String> _favoriteIds = {};
   bool isLoading = false;
   String? statusMessage;
   DateTime? lastSyncedAt;
@@ -45,17 +49,17 @@ class ContactController extends ChangeNotifier {
       themeMode = ThemeMode.system;
     }
 
+    _favoriteIds = (prefs.getStringList(_kFavoriteIds) ?? []).toSet();
+
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
 
-    // Load offline SQLite cache immediately
     _allContacts = await _repo.getCachedContacts();
     if (_allContacts.isNotEmpty) {
       selectedContactId = _allContacts.first.id;
     }
     notifyListeners();
 
-    // Perform background sync
     await syncNow(silent: true);
   }
 
@@ -71,6 +75,30 @@ class ContactController extends ChangeNotifier {
     await prefs.setString(_kThemeMode, value);
   }
 
+  bool isFavorite(String id) => _favoriteIds.contains(id);
+
+  List<AppContact> get favoriteContacts =>
+      _allContacts.where((c) => _favoriteIds.contains(c.id)).toList();
+
+  Future<void> toggleFavorite(String id) async {
+    HapticFeedback.lightImpact();
+    if (_favoriteIds.contains(id)) {
+      _favoriteIds.remove(id);
+    } else {
+      _favoriteIds.add(id);
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kFavoriteIds, _favoriteIds.toList());
+  }
+
+  Future<bool> callContact(AppContact contact) async {
+    final phone = contact.phoneNumber?.trim();
+    if (phone == null || phone.isEmpty) return false;
+    HapticFeedback.mediumImpact();
+    return launchUrl(Uri(scheme: 'tel', path: phone));
+  }
+
   List<AppContact> get allContacts => _allContacts;
 
   List<String> get departments {
@@ -83,7 +111,7 @@ class ContactController extends ChangeNotifier {
   }
 
   List<AppContact> filteredContacts({bool domainOnly = false}) {
-    final q = AppContact.removeVietnameseDiacritics(searchQuery.trim());
+    final q = searchQuery.trim();
     return _allContacts.where((c) {
       if (domainOnly && !c.isDomainContact) return false;
       if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) {
@@ -92,12 +120,7 @@ class ContactController extends ChangeNotifier {
       if (departmentFilter != null && c.department != departmentFilter) {
         return false;
       }
-      if (q.isNotEmpty) {
-        final hay = AppContact.removeVietnameseDiacritics(
-          '${c.displayName} ${c.phoneNumber ?? ''} ${c.email ?? ''} ${c.department ?? ''} ${c.jobTitle ?? ''}',
-        );
-        if (!hay.contains(q)) return false;
-      }
+      if (q.isNotEmpty && !c.matchesQuery(q)) return false;
       return true;
     }).toList();
   }
@@ -120,12 +143,14 @@ class ContactController extends ChangeNotifier {
   }
 
   void setSourceFilter(String source) {
+    HapticFeedback.selectionClick();
     sourceFilter = source;
     departmentFilter = null;
     notifyListeners();
   }
 
   void setDepartmentFilter(String? dept) {
+    HapticFeedback.selectionClick();
     departmentFilter = departmentFilter == dept ? null : dept;
     if (departmentFilter != null) sourceFilter = 'all';
     notifyListeners();
