@@ -1,18 +1,43 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../domain/models/contact_model.dart';
 
+class DuplicateUploadItem {
+  const DuplicateUploadItem({required this.contact, required this.reason});
+  final AppContact contact;
+  final String reason;
+}
+
+class UploadDedupeResult {
+  const UploadDedupeResult({
+    required this.newContacts,
+    required this.duplicates,
+  });
+  final List<AppContact> newContacts;
+  final List<DuplicateUploadItem> duplicates;
+  int get total => newContacts.length + duplicates.length;
+}
+
 /// Imports corporate/personal contacts from standard vCard (.vcf) or CSV (.csv)
-/// files (exported from Microsoft Outlook, Excel, Google Contacts, or iCloud).
-/// Ideal when an organization enforces strict Conditional Access (e.g. Error 53003).
+/// files (exported from Microsoft Outlook, Excel, Google Contacts, or iCloud)
+/// on both Mobile (Android/iOS) and PC (Windows/macOS/Linux).
 class FileImportDataSource {
-  static const _channel = MethodChannel('app_contact/updater');
+  static const String sampleCsvFileName = 'AppContact_Mau_Upload.csv';
+
+  static String buildSampleCsvContent() {
+    return '\uFEFF${[
+      'Họ và tên,Số điện thoại 1 (Di động),Số điện thoại 2 (Cơ quan),Email 1,Email 2,Công ty / Cơ quan,Phòng ban,Chức vụ,Địa chỉ,Ghi chú',
+      'Nguyễn Minh Quân,0912345678,02438221100,quan.nm@seabank.com.vn,,SeABank,Khối CNTT,Trưởng phòng,"198 Trần Quang Khải, Hà Nội",Liên hệ giờ hành chính',
+      'Trần Thu Hà,0987654321,,ha.tt@partner.vn,thuhafpt@gmail.com,FPT Software,Dự án Bank,Quản lý dự án,"Khu CNC Hòa Lạc, Hà Nội",Đối tác triển khai',
+    ].join('\n')}';
+  }
 
   Future<File> _storageFile() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -28,26 +53,79 @@ class FileImportDataSource {
     return decoded.map(AppContact.fromMap).toList();
   }
 
-  Future<int> pickAndImportFile() async {
-    if (kIsWeb || !Platform.isAndroid) {
-      throw Exception('Tính năng chọn file trực tiếp hiện hỗ trợ trên Android.');
-    }
-    final content = await _channel.invokeMethod<String>('pickContactFile');
-    if (content == null || content.trim().isEmpty) return 0;
-
-    final parsed = parseContactsContent(content);
-    if (parsed.isEmpty) {
-      throw Exception(
-        'Không tìm thấy liên hệ hợp lệ trong file (hỗ trợ .vcf vCard và .csv Outlook/Excel).',
-      );
-    }
-
+  Future<void> saveImportedContacts(List<AppContact> contacts) async {
+    if (kIsWeb) return;
     final existing = await loadImportedContacts();
-    final combined = [...existing, ...parsed];
+    final combined = [...existing, ...contacts];
     final file = await _storageFile();
     await file.writeAsString(
       jsonEncode(combined.map((c) => c.toMap()).toList()),
     );
+  }
+
+  /// Picks and parses a `.csv` or `.vcf` file on both Mobile and PC.
+  Future<List<AppContact>> pickContactsFromFile() async {
+    final picked = await FilePicker.pickFiles(
+      dialogTitle: 'Chọn file danh bạ (.csv hoặc .vcf)',
+      type: FileType.custom,
+      allowedExtensions: const ['csv', 'vcf'],
+    );
+    if (picked.isEmpty) return [];
+
+    final file = picked.first;
+    String content = '';
+    if (file.path != null) {
+      content = await File(file.path!).readAsString();
+    }
+    if (content.trim().isEmpty) return [];
+
+    final parsed = parseContactsContent(content);
+    if (parsed.isEmpty) {
+      throw Exception(
+        'Không tìm thấy liên hệ hợp lệ trong file (hỗ trợ .csv UTF-8 và .vcf vCard).',
+      );
+    }
+    return parsed;
+  }
+
+  /// Exports the 10-column UTF-8 BOM sample CSV template on both Mobile and PC.
+  /// Returns a status message describing where the file was saved/shared.
+  Future<String> exportSampleCsv() async {
+    final bytes = utf8.encode(buildSampleCsvContent());
+    if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+      final savedUri = await FilePicker.saveFile(
+        dialogTitle: 'Lưu file mẫu Upload danh bạ',
+        fileName: sampleCsvFileName,
+        type: FileType.custom,
+        allowedExtensions: const ['csv'],
+        bytes: bytes,
+      );
+      if (savedUri == null) {
+        return 'Đã hủy lưu file mẫu.';
+      }
+      final outFile = File.fromUri(savedUri);
+      if (!await outFile.exists()) {
+        await outFile.writeAsBytes(bytes);
+      }
+      return 'Đã lưu file mẫu tại: ${outFile.path}';
+    }
+
+    final dir = await getTemporaryDirectory();
+    final outFile = File(p.join(dir.path, sampleCsvFileName));
+    await outFile.writeAsBytes(bytes);
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(outFile.path, mimeType: 'text/csv')],
+        text: 'File mẫu Upload danh bạ AppContact (10 trường chuẩn Excel UTF-8)',
+      ),
+    );
+    return 'Đã tạo file mẫu $sampleCsvFileName';
+  }
+
+  Future<int> pickAndImportFile() async {
+    final parsed = await pickContactsFromFile();
+    if (parsed.isEmpty) return 0;
+    await saveImportedContacts(parsed);
     return parsed.length;
   }
 
@@ -57,6 +135,75 @@ class FileImportDataSource {
     if (await file.exists()) {
       await file.delete();
     }
+  }
+
+  /// Filters out contacts already present in `existing` (and intra-file duplicates)
+  /// by matching normalized phone numbers or lowercase emails.
+  static UploadDedupeResult deduplicateForUpload(
+    List<AppContact> uploaded,
+    List<AppContact> existing,
+  ) {
+    final existingPhones = <String>{};
+    final existingEmails = <String>{};
+
+    for (final c in existing) {
+      for (final p in c.phones) {
+        final norm = _phoneDedupeKey(p);
+        if (norm.isNotEmpty) existingPhones.add(norm);
+      }
+      for (final e in c.emails) {
+        final norm = e.trim().toLowerCase();
+        if (norm.isNotEmpty) existingEmails.add(norm);
+      }
+    }
+
+    final newContacts = <AppContact>[];
+    final duplicates = <DuplicateUploadItem>[];
+
+    for (final c in uploaded) {
+      String? dupReason;
+      for (final p in c.phones) {
+        final norm = _phoneDedupeKey(p);
+        if (norm.isNotEmpty && existingPhones.contains(norm)) {
+          dupReason = 'Trùng SĐT ($p)';
+          break;
+        }
+      }
+      if (dupReason == null) {
+        for (final e in c.emails) {
+          final norm = e.trim().toLowerCase();
+          if (norm.isNotEmpty && existingEmails.contains(norm)) {
+            dupReason = 'Trùng Email ($e)';
+            break;
+          }
+        }
+      }
+
+      if (dupReason != null) {
+        duplicates.add(DuplicateUploadItem(contact: c, reason: dupReason));
+      } else {
+        newContacts.add(c);
+        for (final p in c.phones) {
+          final norm = _phoneDedupeKey(p);
+          if (norm.isNotEmpty) existingPhones.add(norm);
+        }
+        for (final e in c.emails) {
+          final norm = e.trim().toLowerCase();
+          if (norm.isNotEmpty) existingEmails.add(norm);
+        }
+      }
+    }
+
+    return UploadDedupeResult(newContacts: newContacts, duplicates: duplicates);
+  }
+
+  static String _phoneDedupeKey(String raw) {
+    final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.isEmpty) return '';
+    if (digits.startsWith('84') && digits.length >= 10) {
+      return '0${digits.substring(2)}';
+    }
+    return digits;
   }
 
   /// Auto-detects vCard (.vcf) vs CSV (.csv) and parses into AppContact records.
@@ -80,9 +227,11 @@ class FileImportDataSource {
       String? name;
       final phones = <String>[];
       final emails = <String>[];
-      final profiles=<String>[];
+      final profiles = <String>[];
       String? department;
       String? title;
+      String? address;
+      String? notes;
 
       final lines = block.split(RegExp(r'\r?\n'));
       for (final line in lines) {
@@ -92,7 +241,7 @@ class FileImportDataSource {
         final value = line.substring(colon + 1).trim();
         if (value.isEmpty) continue;
 
-        if(key=='URL'||key.startsWith('URL;')){
+        if (key == 'URL' || key.startsWith('URL;')) {
           profiles.add(value);
         } else if (key == 'FN' || key.startsWith('FN;')) {
           name ??= value;
@@ -102,10 +251,24 @@ class FileImportDataSource {
           emails.add(value);
         } else if ((key == 'ORG' || key.startsWith('ORG;')) &&
             department == null) {
-          department = value.replaceAll(';', ' · ').trim();
+          department = value
+              .split(';')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .join(' · ');
         } else if ((key == 'TITLE' || key.startsWith('TITLE;')) &&
             title == null) {
           title = value;
+        } else if ((key == 'ADR' || key.startsWith('ADR;')) &&
+            address == null) {
+          address = value
+              .split(';')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .join(', ');
+        } else if ((key == 'NOTE' || key.startsWith('NOTE;')) &&
+            notes == null) {
+          notes = value;
         }
       }
 
@@ -116,13 +279,14 @@ class FileImportDataSource {
           AppContact(
             id: 'import_vcf_${idx}_${(email ?? phone ?? name).hashCode}',
             displayName: name ?? email ?? phone ?? 'Liên hệ',
-            profiles:AppContact.knownProfiles(profiles),
+            profiles: AppContact.knownProfiles(profiles),
             phones: phones,
             emails: emails,
             department: department,
             jobTitle: title,
+            officeLocation: address,
             sources: const [ContactSource.microsoft365],
-            notes: 'Nhập từ file danh bạ vCard (.vcf).',
+            notes: notes ?? 'Nhập từ file danh bạ vCard (.vcf).',
             updatedAt: now,
           ),
         );
@@ -151,7 +315,9 @@ class FileImportDataSource {
       return -1;
     }
 
-    final nameIdx = findCol(['ho ten', 'ho va ten', 'display name', 'full name', 'name', 'ten']);
+    final nameIdx = findCol(
+      ['ho va ten', 'ho ten', 'display name', 'full name', 'name', 'ten'],
+    );
     List<int> findCols(List<String> candidates) => [
           for (var i = 0; i < headers.length; i++)
             if (candidates.any(headers[i].contains) &&
@@ -163,8 +329,11 @@ class FileImportDataSource {
     final phoneCols =
         findCols(['dien thoai', 'sdt', 'mobile', 'phone', 'so dt']);
     final emailCols = findCols(['email', 'e-mail', 'mail']);
-    final deptIdx = findCol(['phong ban', 'don vi', 'department', 'org', 'bo phan']);
+    final companyIdx = findCol(['cong ty', 'co quan', 'company', 'organization']);
+    final deptIdx = findCol(['phong ban', 'don vi', 'department', 'bo phan', 'org']);
     final titleIdx = findCol(['chuc vu', 'chuc danh', 'job title', 'title']);
+    final addrIdx = findCol(['dia chi', 'address', 'noi o', 'van phong']);
+    final notesIdx = findCol(['ghi chu', 'notes', 'note', 'mo ta']);
 
     if (nameIdx < 0 && phoneCols.isEmpty && emailCols.isEmpty) return [];
 
@@ -179,11 +348,18 @@ class FileImportDataSource {
               : null;
 
       final name = pick(nameIdx);
-      final phones = [for (final i in phoneCols) ?pick(i)];
-      final emails = [for (final i in emailCols) ?pick(i)];
+      final phones = [for (final col in phoneCols) ?pick(col)];
+      final emails = [for (final col in emailCols) ?pick(col)];
       final phone = AppContact.sortPhones(phones).firstOrNull;
       final email = emails.firstOrNull;
       if (name == null && phone == null && email == null) continue;
+
+      final company = pick(companyIdx);
+      final dept = pick(deptIdx);
+      final combinedOrg = [
+        if (company != null) company,
+        if (dept != null && dept != company) dept,
+      ].join(' · ');
 
       results.add(
         AppContact(
@@ -191,10 +367,11 @@ class FileImportDataSource {
           displayName: name ?? email ?? phone ?? 'Liên hệ',
           phones: phones,
           emails: emails,
-          department: pick(deptIdx),
+          department: combinedOrg.isNotEmpty ? combinedOrg : null,
           jobTitle: pick(titleIdx),
+          officeLocation: pick(addrIdx),
           sources: const [ContactSource.microsoft365],
-          notes: 'Nhập từ file danh bạ CSV / Excel.',
+          notes: pick(notesIdx) ?? 'Nhập từ file danh bạ CSV / Excel.',
           updatedAt: now,
         ),
       );
@@ -221,3 +398,4 @@ class FileImportDataSource {
     return result;
   }
 }
+

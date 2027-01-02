@@ -58,7 +58,8 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final supportsInAppDownload =
+        !kIsWeb && (Platform.isAndroid || Platform.isWindows);
 
     return CupertinoAlertDialog(
       title: Text('Có bản cập nhật mới (${widget.info.latestVersion})'),
@@ -72,7 +73,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
               textAlign: TextAlign.left,
               style: const TextStyle(fontSize: 13),
             ),
-            if (_isDownloading && isAndroid) ...[
+            if (_isDownloading && supportsInAppDownload) ...[
               const SizedBox(height: 14),
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),

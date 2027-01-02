@@ -8,6 +8,7 @@ import '../../core/update/update_service.dart';
 import '../../data/datasources/android_accounts_ds.dart';
 import '../controllers/contact_controller.dart';
 import 'update_dialog.dart';
+import 'upload_sync_sheet.dart';
 
 Future<void> showAccountSignInSheet(
   BuildContext context,
@@ -33,7 +34,6 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   bool _showDevSettings = false;
   bool _autoCheckUpdate = true;
   bool _checkingUpdate = false;
-  bool _importingFile = false;
 
   late final TextEditingController _workEmailCtrl;
   late final TextEditingController _portalUrlCtrl;
@@ -174,28 +174,6 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
           SnackBar(content: Text('Đăng nhập Domain OIDC thất bại: $e')),
         );
       }
-    }
-  }
-
-  Future<void> _handleImportFile() async {
-    setState(() => _importingFile = true);
-    try {
-      final count = await widget.controller.importFromFile();
-      if (!mounted) return;
-      if (count > 0) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đã nhập thành công $count liên hệ từ file!')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Lỗi nhập file: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _importingFile = false);
     }
   }
 
@@ -564,19 +542,18 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           ),
                           color: p.background,
                           borderRadius: BorderRadius.circular(14),
-                          onPressed: _importingFile ? null : _handleImportFile,
-                          child: _importingFile
-                              ? const CupertinoActivityIndicator(radius: 8)
-                              : Text(
-                                  'Nhập .vcf / .csv',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.text,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                          onPressed: () =>
+                              showUploadSyncSheet(context, widget.controller),
+                          child: Text(
+                            'Upload & Đồng bộ',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.text,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),

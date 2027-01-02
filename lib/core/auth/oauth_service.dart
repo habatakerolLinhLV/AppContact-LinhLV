@@ -123,7 +123,7 @@ class OAuthService {
     'openid',
     'email',
     'profile',
-    'https://www.googleapis.com/auth/contacts.readonly',
+    'https://www.googleapis.com/auth/contacts',
     'https://www.googleapis.com/auth/contacts.other.readonly',
     'https://www.googleapis.com/auth/directory.readonly',
   ];
@@ -642,6 +642,58 @@ class OAuthService {
             },
     );
     return response.data[google ? 'resourceName' : 'id'] as String;
+  }
+
+  /// Creates a full-field contact on Google Contacts via People API.
+  Future<String> createGoogleContactFull({
+    required String accessToken,
+    required String displayName,
+    required List<String> phones,
+    required List<String> emails,
+    String? company,
+    String? department,
+    String? jobTitle,
+    String? address,
+    String? notes,
+  }) async {
+    final orgMap = <String, dynamic>{
+      if (company != null && company.trim().isNotEmpty) 'name': company.trim(),
+      if (department != null && department.trim().isNotEmpty)
+        'department': department.trim(),
+      if (jobTitle != null && jobTitle.trim().isNotEmpty)
+        'title': jobTitle.trim(),
+    };
+    final response = await _dio.post(
+      'https://people.googleapis.com/v1/people:createContact',
+      options: Options(
+        headers: {'Authorization': 'Bearer $accessToken'},
+        followRedirects: false,
+      ),
+      data: {
+        'names': [
+          {'displayName': displayName, 'givenName': displayName},
+        ],
+        if (phones.isNotEmpty)
+          'phoneNumbers': [
+            for (var i = 0; i < phones.length; i++)
+              {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+          ],
+        if (emails.isNotEmpty)
+          'emailAddresses': [
+            for (final e in emails) {'value': e},
+          ],
+        if (orgMap.isNotEmpty) 'organizations': [orgMap],
+        if (address != null && address.trim().isNotEmpty)
+          'addresses': [
+            {'formattedValue': address.trim()},
+          ],
+        if (notes != null && notes.trim().isNotEmpty)
+          'biographies': [
+            {'value': notes.trim(), 'contentType': 'TEXT_PLAIN'},
+          ],
+      },
+    );
+    return (response.data['resourceName'] as String?) ?? '';
   }
 
   Future<DomainSession> signOutGoogle() async {

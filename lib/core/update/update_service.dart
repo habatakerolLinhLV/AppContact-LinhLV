@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, Process;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -28,7 +28,7 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '5.3.0';
+  static const String currentVersion = '5.4.0';
   static const String releasesRepo = 'habatakerolLinhLV/app_contact_releases';
   static const String updateJsonUrl =
       'https://raw.githubusercontent.com/$releasesRepo/main/update.json';
@@ -94,20 +94,27 @@ class UpdateService {
       if (data != null) {
         final version = (data['version'] as String? ?? '').trim();
         final apkUrl = (data['android_apk_url'] as String? ?? '').trim();
+        final windowsZipUrl = (data['windows_zip_url'] as String? ?? '').trim();
         if (version.isNotEmpty) {
           if (!isNewerVersion(currentVersion, version)) return null;
           final releaseUrl =
               'https://github.com/$releasesRepo/releases/latest';
+          String targetUrl = releaseUrl;
+          String assetName = 'AppContact-v$version-arm64.apk';
+          if (!kIsWeb && Platform.isAndroid && apkUrl.isNotEmpty) {
+            targetUrl = apkUrl;
+          } else if (!kIsWeb && Platform.isWindows && windowsZipUrl.isNotEmpty) {
+            targetUrl = windowsZipUrl;
+            assetName = 'AppContact-v$version-Windows.zip';
+          }
           return AppUpdateInfo(
             latestVersion: version.startsWith('v') ? version : 'v$version',
             releaseNotes: (data['notes'] as String? ?? '').trim().isEmpty
                 ? 'Cải thiện hiệu năng, độ ổn định và tính năng mới cho AppContact.'
                 : (data['notes'] as String).trim(),
-            downloadUrl: (!kIsWeb && Platform.isAndroid && apkUrl.isNotEmpty)
-                ? apkUrl
-                : releaseUrl,
+            downloadUrl: targetUrl,
             releasePageUrl: releaseUrl,
-            assetName: 'AppContact-v$version-arm64.apk',
+            assetName: assetName,
           );
         }
       }
@@ -168,7 +175,8 @@ class UpdateService {
   }
 
   /// On Android: downloads the APK with live progress and launches the native Android installer.
-  /// On Desktop / iOS: opens the download URL in the system browser.
+  /// On Windows: downloads the `.zip` release with live progress and highlights it in Explorer.
+  /// On other Desktop / iOS: opens the download URL in the system browser.
   Future<void> downloadAndInstall(
     AppUpdateInfo info, {
     void Function(double progress)? onProgress,
@@ -189,6 +197,26 @@ class UpdateService {
       );
 
       await _updaterChannel.invokeMethod<bool>('installApk', {'path': savePath});
+      return;
+    }
+
+    if (!kIsWeb && Platform.isWindows && info.downloadUrl.endsWith('.zip')) {
+      final dir =
+          await getDownloadsDirectory() ?? await getTemporaryDirectory();
+      final fileName = info.assetName ?? 'AppContact-Windows-update.zip';
+      final savePath = p.join(dir.path, fileName);
+
+      await _dio.download(
+        info.downloadUrl,
+        savePath,
+        onReceiveProgress: (received, total) {
+          if (total > 0 && onProgress != null) {
+            onProgress((received / total).clamp(0.0, 1.0));
+          }
+        },
+      );
+
+      await Process.run('explorer.exe', ['/select,', savePath]);
       return;
     }
 

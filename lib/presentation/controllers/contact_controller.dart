@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
 import '../../data/datasources/android_accounts_ds.dart';
+import '../../data/datasources/file_import_ds.dart';
 import '../../data/local/app_database.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../../domain/models/contact_model.dart';
@@ -1008,6 +1009,79 @@ class ContactController extends ChangeNotifier {
       await syncNow(silent: true);
     }
     return count;
+  }
+
+  Future<String> exportSampleUploadCsv() =>
+      FileImportDataSource().exportSampleCsv();
+
+  Future<UploadDedupeResult?> pickAndAnalyzeUploadFile() async {
+    final ds = FileImportDataSource();
+    final parsed = await ds.pickContactsFromFile();
+    if (parsed.isEmpty) return null;
+    return FileImportDataSource.deduplicateForUpload(parsed, _allContacts);
+  }
+
+  Future<int> syncUploadedContactsToGoogle(
+    List<AppContact> newContacts, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (newContacts.isEmpty) return 0;
+    final token = session.googleAccessToken;
+    if (!session.isGoogleSignedIn ||
+        session.googleDemoMode ||
+        token == null ||
+        token.isEmpty) {
+      throw StateError(
+        'Vui lòng đăng nhập tài khoản Google thật trước khi đẩy danh bạ lên Google.',
+      );
+    }
+
+    var synced = 0;
+    final createdLocal = <AppContact>[];
+    for (var i = 0; i < newContacts.length; i++) {
+      final c = newContacts[i];
+      String? company;
+      String? dept;
+      if (c.department != null && c.department!.contains(' · ')) {
+        final parts = c.department!.split(' · ');
+        company = parts.first.trim();
+        dept = parts.sublist(1).join(' · ').trim();
+      } else {
+        dept = c.department;
+      }
+
+      final resourceName = await _auth.createGoogleContactFull(
+        accessToken: token,
+        displayName: c.displayName,
+        phones: c.phones,
+        emails: c.emails,
+        company: company,
+        department: dept,
+        jobTitle: c.jobTitle,
+        address: c.officeLocation,
+        notes: c.notes,
+      );
+      createdLocal.add(
+        c.copyWith(
+          id: resourceName.isNotEmpty
+              ? 'google_personal_$resourceName'
+              : c.id,
+          sources: const [ContactSource.googlePersonal],
+        ),
+      );
+      synced++;
+      onProgress?.call(synced, newContacts.length);
+    }
+
+    if (createdLocal.isNotEmpty) {
+      _allContacts = [...createdLocal, ..._allContacts];
+      _invalidateFilteredViews();
+      notifyListeners();
+      try {
+        await AppDatabase.instance.replaceAllContacts(_allContacts);
+      } catch (_) {}
+    }
+    return synced;
   }
 
   Future<void> saveOAuthConfig(OAuthConfig config) async {

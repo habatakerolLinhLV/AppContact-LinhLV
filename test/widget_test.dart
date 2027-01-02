@@ -212,4 +212,33 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(ctrl.rankedSearchResults().single.displayName, 'Trần Văn An');
     ctrl.dispose();
   });
+
+  test('v5.4.0: sample CSV parses 10 fields and deduplicateForUpload skips existing contacts', () {
+    final csv = FileImportDataSource.buildSampleCsvContent();
+    final parsed = FileImportDataSource.parseCsv(csv);
+    expect(parsed.length, 2);
+    expect(parsed.first.displayName, 'Nguyễn Minh Quân');
+    expect(parsed.first.phones, ['0912345678', '02438221100']);
+    expect(parsed.first.department, 'SeABank · Khối CNTT');
+    expect(parsed.first.jobTitle, 'Trưởng phòng');
+    expect(parsed.first.officeLocation, '198 Trần Quang Khải, Hà Nội');
+    expect(parsed.first.notes, 'Liên hệ giờ hành chính');
+
+    final existing = [
+      AppContact(
+        id: 'g1',
+        displayName: 'Quân cũ',
+        phones: ['+84912345678'],
+        emails: const [],
+        sources: const [ContactSource.googlePersonal],
+        updatedAt: DateTime(2027),
+      ),
+    ];
+
+    final deduped = FileImportDataSource.deduplicateForUpload(parsed, existing);
+    expect(deduped.duplicates.length, 1);
+    expect(deduped.duplicates.first.contact.displayName, 'Nguyễn Minh Quân');
+    expect(deduped.newContacts.length, 1);
+    expect(deduped.newContacts.first.displayName, 'Trần Thu Hà');
+  });
 }
