@@ -45,13 +45,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  String? _activeIndexLetter;
+  final ValueNotifier<bool> _azGridOpen = ValueNotifier<bool>(false);
   final GlobalKey _listSliverKey = GlobalKey();
   Timer? _warningTimer;
-  Timer? _scrubberTimer;
   String? _lastShownWarning;
   bool _warningVisible = false;
-  double _scrubberDy = 0.0;
 
   void _onSearchFocus() {
     if (mounted) setState(() {});
@@ -82,7 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _warningTimer?.cancel();
-    _scrubberTimer?.cancel();
+    _azGridOpen.dispose();
     _searchFocusNode.removeListener(_onSearchFocus);
     _searchFocusNode.dispose();
     _searchCtrl.dispose();
@@ -93,10 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// O(1) jump to any A-Z section. The height above the list is read from the
   /// laid-out sliver, so banner, favourites and text size are all accounted for.
   void _jumpToLetter(String letter, FlatContactView view) {
-    if (_activeIndexLetter != letter) {
-      HapticFeedback.selectionClick();
-      setState(() => _activeIndexLetter = letter);
-    }
+    HapticFeedback.selectionClick();
     final scaler = MediaQuery.textScalerOf(context);
     final sectionOffset = view.letterOffset(
       letter,
@@ -845,8 +840,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         padding: const EdgeInsets.fromLTRB(
                           16,
                           _listTopPadding,
-                          28,
-                          24,
+                          16,
+                          76,
                         ),
                         sliver: SliverList.builder(
                           itemCount: view.entries.length,
@@ -856,24 +851,48 @@ class _HomeScreenState extends State<HomeScreen> {
                             final entry = view.entries[index];
                             return switch (entry) {
                               ContactSectionHeaderEntry(:final letter) =>
-                                SizedBox(
-                                  height: headerHeight,
-                                  child: Align(
-                                    alignment: Alignment.bottomLeft,
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: view.letters.length > 1
+                                      ? () {
+                                          HapticFeedback.selectionClick();
+                                          _azGridOpen.value = true;
+                                        }
+                                      : null,
+                                  child: SizedBox(
+                                    height: headerHeight,
                                     child: Padding(
                                       padding: const EdgeInsets.only(
                                         left: 8,
+                                        right: 8,
                                         bottom: 5,
                                       ),
-                                      child: Text(
-                                        letter,
-                                        style: TextStyle(
-                                          height:
-                                              ContactController.textLineHeight,
-                                          color: p.muted,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            letter,
+                                            style: TextStyle(
+                                              height: ContactController
+                                                  .textLineHeight,
+                                              color: view.letters.length > 1
+                                                  ? p.blue
+                                                  : p.muted,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if (view.letters.length > 1) ...[
+                                            const SizedBox(width: 6),
+                                            Icon(
+                                              CupertinoIcons
+                                                  .chevron_up_chevron_down,
+                                              size: 11,
+                                              color: p.muted,
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -899,158 +918,49 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
 
-                // Enhanced Apple A-Z Alphabet Scrubber with Floating Loupe Bubble
+                // 1-Tap Thumb-Friendly A-Z Floating Pill + Grid Overlay (replaces cramped vertical strip)
                 if (!keyboardOpen && view.letters.length > 1) ...[
-                  if (_activeIndexLetter != null)
-                    Positioned(
-                      right: 46,
-                      top: (150 + _scrubberDy - 28).clamp(110.0, 560.0),
-                      child: IgnorePointer(
-                        child: AnimatedScale(
-                          scale: _activeIndexLetter != null ? 1.0 : 0.7,
-                          duration: const Duration(milliseconds: 120),
-                          curve: Curves.easeOutBack,
-                          child: Container(
-                            width: 56,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              color: p.blue,
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x45007AFF),
-                                  blurRadius: 18,
-                                  offset: Offset(0, 6),
-                                ),
-                              ],
-                            ),
-                            child: Center(
-                              child: Text(
-                                _activeIndexLetter!,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                   Positioned(
-                    right: 4,
-                    top: 150,
-                    bottom: 16,
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onVerticalDragStart: (details) {
-                            _scrubberTimer?.cancel();
-                            final idx = (details.localPosition.dy / 18)
-                                .floor()
-                                .clamp(0, view.letters.length - 1);
-                            _scrubberDy = idx * 18.0;
-                            _jumpToLetter(view.letters[idx], view);
-                          },
-                          onVerticalDragUpdate: (details) {
-                            _scrubberTimer?.cancel();
-                            final idx = (details.localPosition.dy / 18)
-                                .floor()
-                                .clamp(0, view.letters.length - 1);
-                            _scrubberDy = idx * 18.0;
-                            _jumpToLetter(view.letters[idx], view);
-                          },
-                          onVerticalDragEnd: (_) {
-                            _scrubberTimer?.cancel();
-                            _scrubberTimer = Timer(
-                              const Duration(milliseconds: 320),
-                              () {
-                                if (mounted) {
-                                  setState(() => _activeIndexLetter = null);
-                                }
-                              },
-                            );
-                          },
-                          child: Container(
-                            width: 30,
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            decoration: BoxDecoration(
-                              color: _activeIndexLetter != null
-                                  ? p.muted.withValues(alpha: 0.14)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (var i = 0; i < view.letters.length; i++)
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      _scrubberTimer?.cancel();
-                                      _scrubberDy = i * 18.0;
-                                      _jumpToLetter(view.letters[i], view);
-                                      _scrubberTimer = Timer(
-                                        const Duration(milliseconds: 450),
-                                        () {
-                                          if (mounted) {
-                                            setState(
-                                              () => _activeIndexLetter = null,
-                                            );
-                                          }
-                                        },
-                                      );
-                                    },
-                                    child: SizedBox(
-                                      height: 18,
-                                      width: 30,
-                                      child: Center(
-                                        child: AnimatedContainer(
-                                          duration: const Duration(
-                                            milliseconds: 100,
-                                          ),
-                                          width: _activeIndexLetter ==
-                                                  view.letters[i]
-                                              ? 18
-                                              : 16,
-                                          height: _activeIndexLetter ==
-                                                  view.letters[i]
-                                              ? 18
-                                              : 16,
-                                          decoration: BoxDecoration(
-                                            color: _activeIndexLetter ==
-                                                    view.letters[i]
-                                                ? p.blue
-                                                : Colors.transparent,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: Center(
-                                            child: Text(
-                                              view.letters[i],
-                                              style: TextStyle(
-                                                color: _activeIndexLetter ==
-                                                        view.letters[i]
-                                                    ? Colors.white
-                                                    : p.blue,
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+                    right: 16,
+                    bottom: 14,
+                    child: CupertinoButton(
+                      key: const Key('az_grid_trigger'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      minimumSize: const Size(48, 44),
+                      color: p.blue,
+                      borderRadius: BorderRadius.circular(22),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _azGridOpen.value = true;
+                      },
+                      child: const Text(
+                        'A–Z',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.3,
                         ),
                       ),
                     ),
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _azGridOpen,
+                    builder: (context, isOpen, _) {
+                      if (!isOpen) return const SizedBox.shrink();
+                      return _AzGridOverlay(
+                        palette: p,
+                        availableLetters: view.letters,
+                        onSelect: (letter) {
+                          _azGridOpen.value = false;
+                          _jumpToLetter(letter, view);
+                        },
+                        onClose: () => _azGridOpen.value = false,
+                      );
+                    },
                   ),
                 ],
               ],
@@ -1910,3 +1820,144 @@ class _EmptyContactsView extends StatelessWidget {
     );
   }
 }
+
+class _AzGridOverlay extends StatelessWidget {
+  const _AzGridOverlay({
+    required this.palette,
+    required this.availableLetters,
+    required this.onSelect,
+    required this.onClose,
+  });
+
+  final ApplePalette palette;
+  final List<String> availableLetters;
+  final ValueChanged<String> onSelect;
+  final VoidCallback onClose;
+
+  static const List<String> _allLetters = [
+    'A', 'B', 'C', 'D', 'E',
+    'F', 'G', 'H', 'I', 'J',
+    'K', 'L', 'M', 'N', 'O',
+    'P', 'Q', 'R', 'S', 'T',
+    'U', 'V', 'W', 'X', 'Y',
+    'Z', '#',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final available = availableLetters.toSet();
+    final ordered = <String>[
+      ..._allLetters,
+      for (final l in availableLetters)
+        if (!_allLetters.contains(l)) l,
+    ];
+
+    return Positioned.fill(
+      key: const Key('az_grid_overlay'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onClose,
+        child: Container(
+          color: p.background.withValues(alpha: 0.94),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: GestureDetector(
+                onTap: () {},
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Chạm chữ cái để nhảy nhanh',
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: ordered.length,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 5,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 1.12,
+                      ),
+                      itemBuilder: (context, index) {
+                        final ch = ordered[index];
+                        final enabled = available.contains(ch);
+                        return GestureDetector(
+                          onTap: enabled ? () => onSelect(ch) : null,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: enabled
+                                  ? p.card
+                                  : p.card.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: enabled
+                                    ? p.border
+                                    : p.border.withValues(alpha: 0.4),
+                                width: 0.5,
+                              ),
+                              boxShadow: enabled
+                                  ? const [
+                                      BoxShadow(
+                                        color: Color(0x0A000000),
+                                        blurRadius: 6,
+                                        offset: Offset(0, 2),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                ch,
+                                style: TextStyle(
+                                  color: enabled
+                                      ? p.blue
+                                      : p.muted.withValues(alpha: 0.4),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 10,
+                      ),
+                      color: p.muted.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(20),
+                      onPressed: onClose,
+                      child: Text(
+                        'Đóng',
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+

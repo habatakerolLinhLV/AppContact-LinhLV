@@ -28,7 +28,7 @@ class UpdateService {
   UpdateService._();
   static final UpdateService instance = UpdateService._();
 
-  static const String currentVersion = '5.2.2';
+  static const String currentVersion = '5.3.0';
   static const String releasesRepo = 'habatakerolLinhLV/app_contact_releases';
   static const String updateJsonUrl =
       'https://raw.githubusercontent.com/$releasesRepo/main/update.json';
