@@ -265,6 +265,8 @@ class ContactController extends ChangeNotifier {
     _previousDomain = null;
     _cachedAllView = null;
     _cachedDomainView = null;
+    _lastRankNormQ = null;
+    _lastRankHits = const [];
   }
 
   FlatContactView _buildFlatView({required bool domainOnly}) {
@@ -336,6 +338,13 @@ class ContactController extends ChangeNotifier {
   static final RegExp _unnamedRe = RegExp(r'^[+\d\s().-]+$');
   static bool isUnnamedContact(AppContact c) => _unnamedRe.hasMatch(c.displayName.trim());
 
+  String? _lastRankNormQ;
+  bool _lastRankDomainOnly = false;
+  String _lastRankSource = 'all';
+  String? _lastRankDept;
+  bool _lastRankHideUnnamed = false;
+  List<AppContact> _lastRankHits = const [];
+
   /// Ranked search results ordered from BEST match (index 0) to weakest match,
   /// ideal for `ListView.builder(reverse: true)` so the most exact match sits
   /// at the very bottom right above the search bar for 1-handed tapping.
@@ -344,34 +353,91 @@ class ContactController extends ChangeNotifier {
     if (normQ.isEmpty) return const [];
     final digitsQ = normQ.replaceAll(_nonDigits, '');
 
-    // Single-pass filter + score directly on _allContacts (3-5x faster than
-    // going through flatView() which allocates A-Z section headers unnecessarily).
-    final scored = <(AppContact, int)>[];
-    for (final c in _allContacts) {
-      if (domainOnly && !c.isDomainContact) continue;
-      if (hideUnnamedContacts && isUnnamedContact(c)) continue;
-      if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) continue;
-      if (departmentFilter != null && c.department != departmentFilter) continue;
-      if (!c.matchesNormalizedQuery(normQ, digitsQ)) continue;
-      scored.add((c, _scoreContact(c, normQ, digitsQ)));
-    }
-    if (scored.isEmpty) return const [];
-    scored.sort((a, b) => b.$2.compareTo(a.$2));
-    return [for (final item in scored) item.$1];
-  }
+    final canNarrow = _lastRankNormQ != null &&
+        _lastRankDomainOnly == domainOnly &&
+        _lastRankSource == sourceFilter &&
+        _lastRankDept == departmentFilter &&
+        _lastRankHideUnnamed == hideUnnamedContacts &&
+        normQ.startsWith(_lastRankNormQ!) &&
+        (digitsQ.length >= 3) ==
+            (_lastRankNormQ!.replaceAll(_nonDigits, '').length >= 3);
 
-  static int _scoreContact(AppContact c, String normQ, String digitsQ) {
-    if (c.acronym == normQ) return 100;
-    if (c.normalizedName == normQ) return 98;
-    if (c.acronym.startsWith(normQ)) return 88;
-    if (c.normalizedName.startsWith(normQ)) return 82;
-    for (final word in c.normalizedWords) {
-      if (word == normQ) return 78;
-      if (word.startsWith(normQ)) return 70;
+    final pool = canNarrow ? _lastRankHits : _allContacts;
+
+    // 1-pass O(N) bucketed scoring (zero tuple allocations, zero O(N log N) sort).
+    final b100 = <AppContact>[];
+    final b98 = <AppContact>[];
+    final b88 = <AppContact>[];
+    final b82 = <AppContact>[];
+    final b78 = <AppContact>[];
+    final b70 = <AppContact>[];
+    final b65 = <AppContact>[];
+    final b55 = <AppContact>[];
+    final b40 = <AppContact>[];
+
+    final checkDigits = digitsQ.length >= 3;
+    for (final c in pool) {
+      if (!canNarrow) {
+        if (domainOnly && !c.isDomainContact) continue;
+        if (hideUnnamedContacts && isUnnamedContact(c)) continue;
+        if (sourceFilter != 'all' && !c.sources.contains(sourceFilter)) {
+          continue;
+        }
+        if (departmentFilter != null && c.department != departmentFilter) {
+          continue;
+        }
+      }
+      if (!c.matchesNormalizedQuery(normQ, digitsQ)) continue;
+
+      if (c.acronym == normQ) {
+        b100.add(c);
+      } else if (c.normalizedName == normQ) {
+        b98.add(c);
+      } else if (c.acronym.startsWith(normQ)) {
+        b88.add(c);
+      } else if (c.normalizedName.startsWith(normQ)) {
+        b82.add(c);
+      } else {
+        var wordScore = 0;
+        for (final word in c.normalizedWords) {
+          if (word == normQ) {
+            wordScore = 78;
+            break;
+          }
+          if (word.startsWith(normQ)) wordScore = 70;
+        }
+        if (wordScore == 78) {
+          b78.add(c);
+        } else if (wordScore == 70) {
+          b70.add(c);
+        } else if (checkDigits && c.phoneDigits.contains(digitsQ)) {
+          b65.add(c);
+        } else if (c.acronym.contains(normQ)) {
+          b55.add(c);
+        } else {
+          b40.add(c);
+        }
+      }
     }
-    if (digitsQ.length >= 3 && c.phoneDigits.contains(digitsQ)) return 65;
-    if (c.acronym.contains(normQ)) return 55;
-    return 40;
+
+    final result = <AppContact>[
+      ...b100,
+      ...b98,
+      ...b88,
+      ...b82,
+      ...b78,
+      ...b70,
+      ...b65,
+      ...b55,
+      ...b40,
+    ];
+    _lastRankNormQ = normQ;
+    _lastRankDomainOnly = domainOnly;
+    _lastRankSource = sourceFilter;
+    _lastRankDept = departmentFilter;
+    _lastRankHideUnnamed = hideUnnamedContacts;
+    _lastRankHits = result;
+    return result;
   }
 
   Future<void> setPortalUrl(String raw) async {

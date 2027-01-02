@@ -23,9 +23,37 @@ class GoogleContactsDataSource {
     return batches.expand((e) => e).toList();
   }
 
+  Future<Map<String, String>> _fetchGroupNames(String accessToken) async {
+    final map = <String, String>{};
+    try {
+      final resp = await _dio.get(
+        'https://people.googleapis.com/v1/contactGroups',
+        queryParameters: const {'pageSize': 200},
+        options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+      );
+      final groups = (resp.data['contactGroups'] as List?) ?? [];
+      for (final raw in groups) {
+        final g = raw as Map;
+        final resName = g['resourceName'] as String?;
+        final groupType = g['groupType'] as String?;
+        final name = (g['formattedName'] as String? ?? g['name'] as String?)?.trim();
+        if (resName != null &&
+            name != null &&
+            name.isNotEmpty &&
+            groupType != 'SYSTEM_CONTACT_GROUP') {
+          map[resName] = name;
+        }
+      }
+    } catch (_) {}
+    return map;
+  }
+
   Future<List<AppContact>> fetchPersonalContacts(String accessToken) async {
     final results = <AppContact>[];
     String? pageToken;
+
+    final groupNamesFuture = _fetchGroupNames(accessToken);
+    Map<String, String>? groupNames;
 
     try {
       do {
@@ -33,19 +61,21 @@ class GoogleContactsDataSource {
           'https://people.googleapis.com/v1/people/me/connections',
           queryParameters: {
             'personFields':
-                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,birthdays,nicknames,userDefined,photos',
+                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,birthdays,nicknames,userDefined,memberships,photos',
             'pageSize': 1000,
             'pageToken': ?pageToken,
           },
           options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
         );
 
+        groupNames ??= await groupNamesFuture;
         final connections = (response.data['connections'] as List?) ?? [];
         for (final raw in connections) {
           results.add(
             _mapPerson(
               Map<String, dynamic>.from(raw as Map),
               source: ContactSource.googlePersonal,
+              groupNames: groupNames,
             ),
           );
         }
@@ -137,6 +167,7 @@ class GoogleContactsDataSource {
   AppContact _mapPerson(
     Map<String, dynamic> p, {
     required String source,
+    Map<String, String> groupNames = const {},
   }) {
     final resourceName = (p['resourceName'] as String?) ?? '${p.hashCode}';
     final names = (p['names'] as List?) ?? [];
@@ -148,6 +179,7 @@ class GoogleContactsDataSource {
     final birthdays = (p['birthdays'] as List?) ?? [];
     final nicknames = (p['nicknames'] as List?) ?? [];
     final userDefined = (p['userDefined'] as List?) ?? [];
+    final memberships = (p['memberships'] as List?) ?? [];
     final photos = (p['photos'] as List?) ?? [];
 
     List<String> values(List list) =>
@@ -200,6 +232,22 @@ class GoogleContactsDataSource {
         if (v != null && v.isNotEmpty) {
           noteLines.add('${(k != null && k.isNotEmpty) ? k : 'Mã NV'}: $v');
         }
+      }
+    }
+    if (memberships.isNotEmpty && groupNames.isNotEmpty) {
+      final labels = <String>[];
+      for (final rawMem in memberships) {
+        if (rawMem is Map) {
+          final cg = rawMem['contactGroupMembership'];
+          if (cg is Map) {
+            final res = cg['contactGroupResourceName'] as String?;
+            final label = res != null ? groupNames[res] : null;
+            if (label != null && !labels.contains(label)) labels.add(label);
+          }
+        }
+      }
+      if (labels.isNotEmpty) {
+        noteLines.add('Nhóm: ${labels.join(', ')}');
       }
     }
     if (bioVal != null && bioVal.isNotEmpty) {

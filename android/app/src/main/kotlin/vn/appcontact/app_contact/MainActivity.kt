@@ -330,27 +330,52 @@ class MainActivity : FlutterActivity() {
 
         if (byRaw.isEmpty()) return emptyList()
 
+        val groupTitles = HashMap<String, String>()
+        contentResolver.query(
+            ContactsContract.Groups.CONTENT_URI,
+            arrayOf(ContactsContract.Groups._ID, ContactsContract.Groups.TITLE, ContactsContract.Groups.SYSTEM_ID),
+            "${ContactsContract.Groups.DELETED}=0",
+            null,
+            null
+        )?.use { gc ->
+            while (gc.moveToNext()) {
+                val gid = gc.getString(0) ?: continue
+                val title = gc.getString(1)?.trim() ?: ""
+                val sysId = gc.getString(2)
+                if (title.isNotEmpty() && sysId == null && !title.equals("My Contacts", true) && !title.equals("Starred in Android", true)) {
+                    groupTitles[gid] = title
+                }
+            }
+        }
+
         contentResolver.query(
             ContactsContract.Data.CONTENT_URI,
             arrayOf(
                 ContactsContract.Data.RAW_CONTACT_ID,
                 ContactsContract.Data.MIMETYPE,
                 ContactsContract.Data.DATA1,
+                ContactsContract.Data.DATA2,
                 ContactsContract.Data.DATA4,
                 ContactsContract.Data.DATA5
             ),
-            "${ContactsContract.Data.MIMETYPE} IN (?,?,?,?)",
+            "${ContactsContract.Data.MIMETYPE} IN (?,?,?,?,?,?,?,?,?)",
             arrayOf(
                 ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
                 Phone.CONTENT_ITEM_TYPE,
                 Email.CONTENT_ITEM_TYPE,
-                Organization.CONTENT_ITEM_TYPE
+                Organization.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE
             ),
             null
         )?.use { c ->
             val iRaw = c.getColumnIndexOrThrow(ContactsContract.Data.RAW_CONTACT_ID)
             val iMime = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
             val iD1 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
+            val iD2 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA2)
             val iD4 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA4)
             val iD5 = c.getColumnIndexOrThrow(ContactsContract.Data.DATA5)
             while (c.moveToNext()) {
@@ -367,6 +392,20 @@ class MainActivity : FlutterActivity() {
                         if (m["company"] == null) m["company"] = d1
                         if (m["title"] == null) m["title"] = c.getString(iD4)
                         if (m["department"] == null) m["department"] = c.getString(iD5)
+                    }
+                    ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
+                        if (!d1.isNullOrBlank() && m["note"] == null) m["note"] = d1.trim()
+                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE ->
+                        if (!d1.isNullOrBlank() && c.getInt(iD2) == ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY && m["birthday"] == null) {
+                            m["birthday"] = d1.trim()
+                        }
+                    ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE ->
+                        if (!d1.isNullOrBlank() && m["nickname"] == null) m["nickname"] = d1.trim()
+                    ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE ->
+                        if (!d1.isNullOrBlank() && m["address"] == null) m["address"] = d1.trim()
+                    ContactsContract.CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE -> {
+                        val label = if (d1 != null) groupTitles[d1] else null
+                        if (label != null) addValue(m, "labels", label)
                     }
                 }
             }

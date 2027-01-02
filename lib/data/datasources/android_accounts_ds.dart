@@ -121,6 +121,11 @@ class AndroidAccountsBridge {
         final company = _clean(m['company']);
         final title = _clean(m['title']);
         final dept = _clean(m['department']);
+        final address = _clean(m['address']);
+        final note = _clean(m['note']);
+        final birthday = _clean(m['birthday']);
+        final nickname = _clean(m['nickname']);
+        final labels = _cleanList(m['labels']).toSet().toList();
         if (phones.isEmpty &&
             emails.isEmpty &&
             company == null &&
@@ -133,20 +138,30 @@ class AndroidAccountsBridge {
             emails.firstOrNull;
         if (name == null) continue;
 
+        final noteLines = <String>[
+          if (nickname != null) 'Biệt danh: $nickname',
+          if (birthday != null) 'Ngày sinh: $birthday',
+          if (labels.isNotEmpty) 'Nhóm: ${labels.join(', ')}',
+          ?note,
+        ];
+
         final source = sourceFor(accountType, accountName);
         contacts.add(
           AppContact(
             id: 'sys_${m['rawId']}',
-            profiles:AppContact.knownProfiles(_cleanList(m['profiles'])),
+            profiles: AppContact.knownProfiles(_cleanList(m['profiles'])),
             displayName: name,
             phones: phones,
             emails: emails,
             department: dept ?? (source == ContactSource.device ? null : company),
             jobTitle: title ?? (source == ContactSource.device ? company : null),
+            officeLocation: address,
             sources: [source],
-            notes: (accountName != null && accountName.contains('@'))
-                ? 'Đồng bộ từ tài khoản $accountName trên máy.'
-                : 'Đọc từ danh bạ thiết bị.',
+            notes: noteLines.isNotEmpty
+                ? noteLines.join('\n')
+                : ((accountName != null && accountName.contains('@'))
+                      ? 'Đồng bộ từ tài khoản $accountName trên máy.'
+                      : 'Đọc từ danh bạ thiết bị.'),
             updatedAt: now,
           ),
         );

@@ -304,6 +304,7 @@ class ContactRepository {
           photoUrl: existing.photoUrl ?? item.photoUrl,
           profiles: {...existing.profiles, ...item.profiles}.toList(),
           sources: {...existing.sources, ...item.sources}.toList(),
+          notes: _mergeNotes(existing.notes, item.notes),
         );
       }
 
@@ -339,5 +340,31 @@ class ContactRepository {
     bool unaccented(String s) =>
         s.toLowerCase() == AppContact.removeVietnameseDiacritics(s);
     return (unaccented(x) || unaccented(y)) && plain(x) == plain(y);
+  }
+
+  static bool _isBoilerplateNote(String n) {
+    final t = n.trim();
+    return t.isEmpty ||
+        t.startsWith('Tự động đồng bộ từ ') ||
+        t.startsWith('Đồng bộ từ ') ||
+        t.startsWith('Đọc từ danh bạ ') ||
+        t.startsWith('Danh bạ toàn cơ quan ') ||
+        t.startsWith('Đồng nghiệp liên hệ ') ||
+        t.startsWith('Danh bạ Outlook ');
+  }
+
+  static String? _mergeNotes(String? a, String? b) {
+    final aReal = (a != null && !_isBoilerplateNote(a)) ? a.trim() : '';
+    final bReal = (b != null && !_isBoilerplateNote(b)) ? b.trim() : '';
+    if (aReal.isEmpty && bReal.isEmpty) return a ?? b;
+    if (aReal.isEmpty) return bReal;
+    if (bReal.isEmpty || aReal == bReal) return aReal;
+    final lines = <String>[
+      ...aReal.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty),
+    ];
+    for (final line in bReal.split('\n').map((l) => l.trim())) {
+      if (line.isNotEmpty && !lines.contains(line)) lines.add(line);
+    }
+    return lines.join('\n');
   }
 }
