@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/update/update_service.dart';
 
@@ -106,6 +107,16 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           CupertinoDialogAction(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Để sau'),
+          ),
+        if (!_isDownloading)
+          CupertinoDialogAction(
+            onPressed: () {
+              launchUrl(
+                Uri.parse(widget.info.releasePageUrl),
+                mode: LaunchMode.externalApplication,
+              );
+            },
+            child: const Text('Mở GitHub'),
           ),
         CupertinoDialogAction(
           isDefaultAction: true,

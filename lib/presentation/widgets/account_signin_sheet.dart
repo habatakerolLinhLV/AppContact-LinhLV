@@ -208,9 +208,20 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
         await showAppUpdateDialog(context, info);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
+          SnackBar(
+            content: const Text(
               'Bạn đang dùng phiên bản mới nhất (v${UpdateService.currentVersion})',
+            ),
+            action: SnackBarAction(
+              label: 'Mở GitHub',
+              onPressed: () {
+                launchUrl(
+                  Uri.parse(
+                    'https://github.com/${UpdateService.releasesRepo}/releases/latest',
+                  ),
+                  mode: LaunchMode.externalApplication,
+                );
+              },
             ),
           ),
         );
@@ -625,6 +636,56 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           },
                         ),
                       ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    onPressed: () {
+                      launchUrl(
+                        Uri.parse(
+                          'https://github.com/${UpdateService.releasesRepo}/releases/latest',
+                        ),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.background,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.border, width: 0.5),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            CupertinoIcons.arrow_up_right_square,
+                            size: 16,
+                            color: p.blue,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Link tải GitHub Releases',
+                              style: TextStyle(
+                                color: p.blue,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            CupertinoIcons.chevron_forward,
+                            size: 14,
+                            color: p.muted,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
 
