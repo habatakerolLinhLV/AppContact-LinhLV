@@ -253,13 +253,36 @@ class ContactDetailView extends StatelessWidget {
                     value: contact.officeLocation!,
                     showTopDivider: true,
                   ),
-                if (contact.notes != null && contact.notes!.trim().isNotEmpty)
-                  _InfoRow(
-                    label: 'ghi chú & chi tiết',
-                    value: contact.notes!.trim(),
-                    showTopDivider: true,
-                    onTap: () => _copy(context, contact.notes!.trim(), 'ghi chú'),
-                  ),
+                ...() {
+                  final rawNotes = contact.notes?.trim() ?? '';
+                  if (rawNotes.isEmpty) return <Widget>[];
+                  String? birthday;
+                  final hiddenLines = <String>[];
+                  for (final line in rawNotes.split('\n')) {
+                    final trimmed = line.trim();
+                    if (trimmed.isEmpty) continue;
+                    if (birthday == null &&
+                        trimmed.toLowerCase().startsWith('ngày sinh:')) {
+                      birthday = trimmed.substring('ngày sinh:'.length).trim();
+                    } else {
+                      hiddenLines.add(line);
+                    }
+                  }
+                  final hiddenText = hiddenLines.join('\n').trim();
+                  return <Widget>[
+                    if (birthday != null && birthday.isNotEmpty)
+                      _InfoRow(
+                        label: 'ngày sinh',
+                        value: birthday,
+                        showTopDivider: true,
+                      ),
+                    if (hiddenText.isNotEmpty)
+                      _SensitiveNotesRow(
+                        notesText: hiddenText,
+                        onCopy: () => _copy(context, hiddenText, 'ghi chú'),
+                      ),
+                  ];
+                }(),
               ],
             ),
           ),
@@ -517,3 +540,123 @@ class _InfoRow extends StatelessWidget {
     );
   }
 }
+
+class _SensitiveNotesRow extends StatefulWidget {
+  const _SensitiveNotesRow({
+    required this.notesText,
+    required this.onCopy,
+  });
+
+  final String notesText;
+  final VoidCallback onCopy;
+
+  @override
+  State<_SensitiveNotesRow> createState() => _SensitiveNotesRowState();
+}
+
+class _SensitiveNotesRowState extends State<_SensitiveNotesRow> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(covariant _SensitiveNotesRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.notesText != widget.notesText) {
+      _expanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ApplePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(height: 1, color: p.border),
+        InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'mã nv, nhãn & ghi chú',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.blueSoft,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _expanded
+                                ? CupertinoIcons.eye_slash
+                                : CupertinoIcons.eye,
+                            size: 13,
+                            color: p.blue,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _expanded ? 'Ẩn' : 'Hiện',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (_expanded) ...[
+                  const SizedBox(height: 8),
+                  SelectableText(
+                    widget.notesText,
+                    style: TextStyle(
+                      color: p.text,
+                      fontSize: 13.5,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      minimumSize: Size.zero,
+                      onPressed: widget.onCopy,
+                      child: Text(
+                        'Sao chép chi tiết',
+                        style: TextStyle(
+                          color: p.blue,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+

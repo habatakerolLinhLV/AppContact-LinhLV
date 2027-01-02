@@ -33,7 +33,7 @@ class GoogleContactsDataSource {
           'https://people.googleapis.com/v1/people/me/connections',
           queryParameters: {
             'personFields':
-                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,photos',
+                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,birthdays,nicknames,userDefined,photos',
             'pageSize': 1000,
             'pageToken': ?pageToken,
           },
@@ -145,6 +145,9 @@ class GoogleContactsDataSource {
     final orgs = (p['organizations'] as List?) ?? [];
     final addresses = (p['addresses'] as List?) ?? [];
     final bios = (p['biographies'] as List?) ?? [];
+    final birthdays = (p['birthdays'] as List?) ?? [];
+    final nicknames = (p['nicknames'] as List?) ?? [];
+    final userDefined = (p['userDefined'] as List?) ?? [];
     final photos = (p['photos'] as List?) ?? [];
 
     List<String> values(List list) =>
@@ -172,6 +175,37 @@ class GoogleContactsDataSource {
     final bioVal =
         bios.isNotEmpty ? (bios.first['value'] as String?)?.trim() : null;
 
+    final noteLines = <String>[];
+    if (nicknames.isNotEmpty) {
+      final nick = (nicknames.first['value'] as String?)?.trim();
+      if (nick != null && nick.isNotEmpty) noteLines.add('Biệt danh: $nick');
+    }
+    if (birthdays.isNotEmpty) {
+      final d = birthdays.first['date'];
+      if (d is Map) {
+        final y = d['year'];
+        final m = d['month'];
+        final day = d['day'];
+        if (m != null && day != null) {
+          final mm = m.toString().padLeft(2, '0');
+          final dd = day.toString().padLeft(2, '0');
+          noteLines.add('Ngày sinh: ${y != null ? '$y-$mm-$dd' : '$dd/$mm'}');
+        }
+      }
+    }
+    for (final rawCustom in userDefined) {
+      if (rawCustom is Map) {
+        final k = (rawCustom['key'] as String?)?.trim();
+        final v = (rawCustom['value'] as String?)?.trim();
+        if (v != null && v.isNotEmpty) {
+          noteLines.add('${(k != null && k.isNotEmpty) ? k : 'Mã NV'}: $v');
+        }
+      }
+    }
+    if (bioVal != null && bioVal.isNotEmpty) {
+      noteLines.add(bioVal);
+    }
+
     return AppContact(
       id: '${source}_$resourceName',
       displayName: displayName,
@@ -183,8 +217,8 @@ class GoogleContactsDataSource {
           (addressVal != null && addressVal.isNotEmpty) ? addressVal : null,
       photoUrl: photoUrl,
       sources: [source],
-      notes: (bioVal != null && bioVal.isNotEmpty)
-          ? bioVal
+      notes: noteLines.isNotEmpty
+          ? noteLines.join('\n')
           : (source == ContactSource.googleWorkspace
                 ? 'Tự động đồng bộ từ Google Workspace Directory.'
                 : 'Đồng bộ từ danh bạ Google / Gmail.'),
