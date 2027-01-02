@@ -475,6 +475,7 @@ class ContactController extends ChangeNotifier {
     String notes = '',
   }) => _enqueue(() async {
     var syncedAccount = '';
+    var syncError = '';
     if (original.id.startsWith('sys_') && AndroidAccountsBridge.isSupported) {
       final rawId = int.tryParse(original.id.substring(4));
       if (rawId != null) {
@@ -488,6 +489,38 @@ class ContactController extends ChangeNotifier {
         );
         if (res == null) return false;
         syncedAccount = res;
+      }
+    } else if (original.id.startsWith('google_personal_people/') &&
+        session.isGoogleSignedIn &&
+        !session.googleDemoMode) {
+      try {
+        final token =
+            await _auth.getValidGoogleAccessToken() ?? session.googleAccessToken;
+        if (token != null && token.isNotEmpty) {
+          final resourceName = original.id.replaceFirst('google_personal_', '');
+          String? company;
+          String? dept = department.isEmpty ? null : department;
+          if (dept != null && dept.contains(' · ')) {
+            final parts = dept.split(' · ');
+            company = parts.first.trim();
+            dept = parts.sublist(1).join(' · ').trim();
+          }
+          await _auth.updateGoogleContactFull(
+            accessToken: token,
+            resourceName: resourceName,
+            displayName: name,
+            phones: phones,
+            emails: emails,
+            company: company,
+            department: dept,
+            jobTitle: jobTitle.isEmpty ? null : jobTitle,
+            address: original.officeLocation,
+            notes: notes.isEmpty ? null : notes,
+          );
+          syncedAccount = session.googleEmail ?? 'Google Contacts';
+        }
+      } catch (e) {
+        syncError = e.toString();
       }
     }
     final updatedContact = original.copyWith(
@@ -514,6 +547,8 @@ class ContactController extends ChangeNotifier {
     }
     lastUpdateMessage = syncedAccount.isNotEmpty
         ? 'Đã sửa & đẩy đồng bộ trực tiếp lên $syncedAccount'
+        : syncError.isNotEmpty
+        ? 'Đã lưu trên máy (lỗi đồng bộ Google: đăng nhập lại để cấp quyền sửa)'
         : 'Đã cập nhật liên hệ';
     if (!_disposed) notifyListeners();
     return true;
@@ -1095,7 +1130,8 @@ class ContactController extends ChangeNotifier {
   }) async {
     final total = newContacts.length + toUpdate.length;
     if (total == 0) return (created: 0, updated: 0);
-    final token = session.googleAccessToken;
+    final token =
+        await _auth.getValidGoogleAccessToken() ?? session.googleAccessToken;
     if (!session.isGoogleSignedIn ||
         session.googleDemoMode ||
         token == null ||
@@ -1212,23 +1248,29 @@ class ContactController extends ChangeNotifier {
     return PhoneNormalizer.preview(_allContacts, options);
   }
 
-  Future<({int localUpdated, int googleSynced})> applyPhoneNormalization({
+  Future<({int localUpdated, int googleSynced, int deviceSynced, int googleFailed})>
+  applyPhoneNormalization({
     required PhoneNormalizeOptions options,
     bool syncToGoogle = true,
     void Function(int done, int total)? onProgress,
   }) async {
     final preview = PhoneNormalizer.preview(_allContacts, options);
-    if (preview.isEmpty) return (localUpdated: 0, googleSynced: 0);
+    if (preview.isEmpty) {
+      return (localUpdated: 0, googleSynced: 0, deviceSynced: 0, googleFailed: 0);
+    }
 
     final updatedById = <String, AppContact>{};
     String? googleToken;
     if (syncToGoogle && session.isGoogleSignedIn && !session.googleDemoMode) {
-      googleToken = session.googleAccessToken;
+      googleToken =
+          await _auth.getValidGoogleAccessToken() ?? session.googleAccessToken;
     }
 
     var done = 0;
     final total = preview.changes.length;
     var googleSynced = 0;
+    var deviceSynced = 0;
+    var googleFailed = 0;
 
     for (final change in preview.changes) {
       final old = change.contact;
@@ -1239,22 +1281,34 @@ class ContactController extends ChangeNotifier {
       );
       updatedById[old.id] = updated;
 
-      if (googleToken != null && old.id.startsWith('google_personal_people/')) {
+      if (old.id.startsWith('sys_') && AndroidAccountsBridge.isSupported) {
+        final rawId = int.tryParse(old.id.substring(4));
+        if (rawId != null) {
+          try {
+            final res = await _bridge.updateSystemContact(
+              rawId: rawId,
+              name: updated.displayName,
+              phones: updated.phones,
+              emails: updated.emails,
+              title: updated.jobTitle ?? '',
+              department: updated.department ?? '',
+            );
+            if (res != null && res.isNotEmpty) deviceSynced++;
+          } catch (_) {}
+        }
+      } else if (googleToken != null &&
+          old.id.startsWith('google_personal_people/')) {
         try {
           final resourceName = old.id.replaceFirst('google_personal_', '');
-          await _auth.updateGoogleContactFull(
+          await _auth.updateGoogleContactPhones(
             accessToken: googleToken,
             resourceName: resourceName,
-            displayName: updated.displayName,
             phones: updated.phones,
-            emails: updated.emails,
-            company: updated.department,
-            jobTitle: updated.jobTitle,
-            address: updated.officeLocation,
-            notes: updated.notes,
           );
           googleSynced++;
-        } catch (_) {}
+        } catch (_) {
+          googleFailed++;
+        }
       }
 
       done++;
@@ -1272,7 +1326,12 @@ class ContactController extends ChangeNotifier {
       } catch (_) {}
     }
 
-    return (localUpdated: updatedById.length, googleSynced: googleSynced);
+    return (
+      localUpdated: updatedById.length,
+      googleSynced: googleSynced,
+      deviceSynced: deviceSynced,
+      googleFailed: googleFailed,
+    );
   }
 
   Future<void> saveOAuthConfig(OAuthConfig config) async {

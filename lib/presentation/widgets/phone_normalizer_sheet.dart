@@ -65,14 +65,18 @@ class _PhoneNormalizerSheetState extends State<_PhoneNormalizerSheet> {
     if (!mounted) return;
     setState(() => _applying = false);
     Navigator.of(context).pop();
+    final parts = <String>['Đã chuẩn hoá ${res.localUpdated} liên hệ'];
+    if (res.googleSynced > 0) {
+      parts.add('đồng bộ ${res.googleSynced} lên Google');
+    }
+    if (res.deviceSynced > 0) {
+      parts.add('cập nhật ${res.deviceSynced} trên tài khoản máy');
+    }
+    if (res.googleFailed > 0) {
+      parts.add('${res.googleFailed} lỗi đồng bộ Google (hãy đăng nhập lại Google)');
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          res.googleSynced > 0
-              ? 'Đã chuẩn hoá ${res.localUpdated} liên hệ (đồng bộ ${res.googleSynced} lên Google)'
-              : 'Đã chuẩn hoá ${res.localUpdated} liên hệ',
-        ),
-      ),
+      SnackBar(content: Text(parts.join(' • '))),
     );
   }
 

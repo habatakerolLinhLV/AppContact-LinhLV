@@ -321,4 +321,32 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(preview.totalDeduped, 1);
     expect(preview.changes.first.newPhones, ['0985035187', '0381112222']);
   });
+
+  test('v5.6.1: ContactController.applyPhoneNormalization updates contacts and search index', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final ctrl = ContactController();
+    final original = AppContact(
+      id: 'local_norm_1',
+      displayName: 'Trần Văn Chuẩn',
+      phoneNumber: '+84 168 999 8888',
+      sources: const [ContactSource.device],
+      updatedAt: DateTime(2027),
+    );
+    ctrl.setContactsForTest([original]);
+    final res = await ctrl.applyPhoneNormalization(
+      options: const PhoneNormalizeOptions(
+        formatMode: PhoneFormatMode.toZeroLocal,
+        convertVn11To10: true,
+        cleanWhitespace: true,
+        deduplicateWithinContact: true,
+      ),
+      syncToGoogle: false,
+    );
+    expect(res.localUpdated, 1);
+    expect(ctrl.allContacts.first.phoneNumber, '0389998888');
+    ctrl.setSearchQuery('0389998888');
+    expect(ctrl.rankedSearchResults().length, 1);
+    ctrl.dispose();
+  });
 }

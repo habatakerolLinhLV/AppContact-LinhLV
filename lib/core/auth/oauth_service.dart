@@ -781,6 +781,46 @@ class OAuthService {
     );
   }
 
+  /// Updates only phoneNumbers on Google Contacts so labels, birthdays, notes,
+  /// and custom fields remain untouched.
+  Future<void> updateGoogleContactPhones({
+    required String accessToken,
+    required String resourceName,
+    required List<String> phones,
+  }) async {
+    final headers = {'Authorization': 'Bearer $accessToken'};
+    final metaResp = await _dio.get(
+      'https://people.googleapis.com/v1/$resourceName',
+      queryParameters: const {'personFields': 'metadata'},
+      options: Options(headers: headers, followRedirects: false),
+    );
+    final etag = metaResp.data['etag'] as String?;
+
+    await _dio.patch(
+      'https://people.googleapis.com/v1/$resourceName:updateContact',
+      queryParameters: const {'updatePersonFields': 'phoneNumbers'},
+      options: Options(headers: headers, followRedirects: false),
+      data: {
+        if (etag != null) 'etag': etag,
+        'phoneNumbers': [
+          for (var i = 0; i < phones.length; i++)
+            {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+        ],
+      },
+    );
+  }
+
+  /// Returns a fresh Google access token (refreshing silently if possible).
+  Future<String?> getValidGoogleAccessToken() async {
+    final refreshed = await refreshGoogleTokenIfNeeded();
+    if (refreshed != null && refreshed.isNotEmpty) return refreshed;
+    try {
+      final stored = await _readSecret(_kGoogleToken);
+      if (stored != null && stored.isNotEmpty) return stored;
+    } catch (_) {}
+    return null;
+  }
+
   Future<DomainSession> signOutGoogle() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kGoogleEmail);
