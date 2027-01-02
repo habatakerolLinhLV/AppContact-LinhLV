@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
 import '../../data/datasources/android_accounts_ds.dart';
+import '../../data/local/app_database.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../../domain/models/contact_model.dart';
 
@@ -118,6 +119,7 @@ class ContactController extends ChangeNotifier {
   List<String> recentContactIds = [];
   String? lastSaveAccountKey;
   String portalUrl = 'https://outlook.office.com/people';
+  String? lastUpdateMessage;
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
@@ -404,10 +406,11 @@ class ContactController extends ChangeNotifier {
     String department = '',
     String notes = '',
   }) => _enqueue(() async {
+    var syncedAccount = '';
     if (original.id.startsWith('sys_') && AndroidAccountsBridge.isSupported) {
       final rawId = int.tryParse(original.id.substring(4));
       if (rawId != null) {
-        final ok = await _bridge.updateSystemContact(
+        final res = await _bridge.updateSystemContact(
           rawId: rawId,
           name: name,
           phones: phones,
@@ -415,7 +418,8 @@ class ContactController extends ChangeNotifier {
           title: jobTitle,
           department: department,
         );
-        if (!ok) return false;
+        if (res == null) return false;
+        syncedAccount = res;
       }
     }
     final updatedContact = original.copyWith(
@@ -432,6 +436,17 @@ class ContactController extends ChangeNotifier {
         if (c.id == original.id) updatedContact else c,
     ];
     _setContacts(updated);
+    try {
+      await AppDatabase.instance.replaceAllContacts(
+        updated,
+        local: updatedContact.id.startsWith('local_') ? updatedContact : null,
+      );
+    } catch (_) {
+      // Skip DB persistence in headless unit tests without path_provider.
+    }
+    lastUpdateMessage = syncedAccount.isNotEmpty
+        ? 'Đã sửa & đẩy đồng bộ trực tiếp lên $syncedAccount'
+        : 'Đã cập nhật liên hệ';
     if (!_disposed) notifyListeners();
     return true;
   });

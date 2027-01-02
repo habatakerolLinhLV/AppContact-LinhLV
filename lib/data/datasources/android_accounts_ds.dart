@@ -248,7 +248,9 @@ class AndroidAccountsBridge {
     }
   }
 
-  Future<bool> updateSystemContact({
+  /// Updates a synced system contact and triggers immediate cloud sync.
+  /// Returns the synced account name (or `""` if local-only), or `null` on failure.
+  Future<String?> updateSystemContact({
     required int rawId,
     required String name,
     required List<String> phones,
@@ -256,19 +258,18 @@ class AndroidAccountsBridge {
     String title = '',
     String department = '',
   }) async {
-    if (!isSupported) return false;
+    if (!isSupported) return null;
     try {
-      return await _channel.invokeMethod<bool>('updateSystemContact', {
-            'rawId': rawId,
-            'name': name,
-            'phones': phones,
-            'emails': emails,
-            'title': title,
-            'department': department,
-          }) ??
-          false;
+      return await _channel.invokeMethod<String>('updateSystemContact', {
+        'rawId': rawId,
+        'name': name,
+        'phones': phones,
+        'emails': emails,
+        'title': title,
+        'department': department,
+      });
     } catch (_) {
-      return false;
+      return null;
     }
   }
 

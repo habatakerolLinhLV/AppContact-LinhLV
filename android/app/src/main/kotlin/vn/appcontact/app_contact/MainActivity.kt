@@ -233,7 +233,7 @@ class MainActivity : FlutterActivity() {
                 "updateSystemContact" -> {
                     val rawId = (call.argument<Number>("rawId"))?.toLong()
                     if (rawId == null) {
-                        result.success(false)
+                        result.success(null)
                         return@setMethodCallHandler
                     }
                     val args = mapOf<String, Any?>(
@@ -645,8 +645,8 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun performUpdateSystemContact(args: Map<String, Any?>): Boolean {
-        val rawId = (args["rawId"] as? Long) ?: return false
+    private fun performUpdateSystemContact(args: Map<String, Any?>): String? {
+        val rawId = (args["rawId"] as? Long) ?: return null
         val name = (args["name"] as? String)?.trim() ?: ""
         val phones = (args["phones"] as? List<String>) ?: emptyList()
         val emails = (args["emails"] as? List<String>) ?: emptyList()
@@ -712,6 +712,40 @@ class MainActivity : FlutterActivity() {
             )
         }
         contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-        return true
+
+        var syncedAccount = ""
+        try {
+            var accountName: String? = null
+            var accountType: String? = null
+            contentResolver.query(
+                ContactsContract.RawContacts.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.RawContacts.ACCOUNT_NAME,
+                    ContactsContract.RawContacts.ACCOUNT_TYPE
+                ),
+                "${ContactsContract.RawContacts._ID}=?",
+                arrayOf(rawId.toString()),
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    accountName = c.getString(0)
+                    accountType = c.getString(1)
+                }
+            }
+            if (!accountName.isNullOrEmpty() && !accountType.isNullOrEmpty()) {
+                val extras = Bundle().apply {
+                    putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                    putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                }
+                ContentResolver.requestSync(
+                    Account(accountName, accountType),
+                    ContactsContract.AUTHORITY,
+                    extras
+                )
+                syncedAccount = accountName!!
+            }
+        } catch (_: Exception) {
+        }
+        return syncedAccount
     }
 }

@@ -561,6 +561,11 @@ Future<bool> addPerson(
             }
             if (ctx.mounted) {
               Navigator.pop(ctx, true);
+          if (context.mounted && ctrl.lastUpdateMessage != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(ctrl.lastUpdateMessage!)),
+            );
+          }
               ScaffoldMessenger.of(context)
                   .showSnackBar(SnackBar(content: Text(message)));
             }
@@ -729,88 +734,107 @@ Future<bool> addPerson(
                         ),
                       ),
                     ),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: p.card,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: p.border, width: 0.5),
-                      ),
-                      child: Column(
-                        children: [
-                          for (final (i, entry) in choices.entries.indexed) ...[
-                            if (i > 0) Divider(height: 0.5, color: p.border),
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: busy
-                                  ? null
-                                  : () => update(() {
-                                      target = entry.key;
-                                      error = '';
-                                    }),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 11,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: (entry.key.contains('google')
-                                                ? const Color(0xFF34C759)
-                                                : entry.key.contains('exchange') ||
-                                                        entry.key.contains('outlook') ||
-                                                        entry.key.contains('microsoft')
-                                                    ? const Color(0xFF0A84FF)
-                                                    : p.muted)
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Icon(
-                                        entry.key == 'local'
-                                            ? CupertinoIcons.device_phone_portrait
-                                            : entry.key == 'system'
-                                                ? CupertinoIcons.folder_fill
-                                                : CupertinoIcons.person_crop_circle_fill,
-                                        size: 16,
-                                        color: entry.key.contains('google')
-                                            ? const Color(0xFF34C759)
-                                            : entry.key.contains('exchange') ||
-                                                    entry.key.contains('outlook') ||
-                                                    entry.key.contains('microsoft')
-                                                ? const Color(0xFF0A84FF)
-                                                : p.muted,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        entry.value,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: p.text,
-                                          fontSize: 14,
-                                          fontWeight: target == entry.key
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: busy
+                          ? null
+                          : () async {
+                              final picked = await showCupertinoModalPopup<String>(
+                                context: ctx,
+                                builder: (sheetCtx) => CupertinoActionSheet(
+                                  title: const Text('Chọn tài khoản lưu liên hệ'),
+                                  message: Text(
+                                    'Có ${choices.length} lựa chọn khả dụng',
+                                  ),
+                                  actions: [
+                                    for (final entry in choices.entries)
+                                      CupertinoActionSheetAction(
+                                        onPressed: () =>
+                                            Navigator.pop(sheetCtx, entry.key),
+                                        child: Text(
+                                          target == entry.key
+                                              ? '✓  ${entry.value}'
+                                              : entry.value,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                    ),
-                                    if (target == entry.key)
-                                      Icon(
-                                        CupertinoIcons.checkmark_alt,
-                                        size: 18,
-                                        color: p.blue,
-                                      ),
                                   ],
+                                  cancelButton: CupertinoActionSheetAction(
+                                    onPressed: () => Navigator.pop(sheetCtx),
+                                    child: const Text('Huỷ'),
+                                  ),
+                                ),
+                              );
+                              if (picked != null) {
+                                update(() {
+                                  target = picked;
+                                  error = '';
+                                });
+                              }
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.border, width: 0.5),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: (target.contains('google')
+                                        ? const Color(0xFF34C759)
+                                        : target.contains('exchange') ||
+                                                target.contains('outlook') ||
+                                                target.contains('microsoft')
+                                            ? const Color(0xFF0A84FF)
+                                            : p.muted)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                target == 'local'
+                                    ? CupertinoIcons.device_phone_portrait
+                                    : target == 'system'
+                                        ? CupertinoIcons.folder_fill
+                                        : CupertinoIcons.person_crop_circle_fill,
+                                size: 17,
+                                color: target.contains('google')
+                                    ? const Color(0xFF34C759)
+                                    : target.contains('exchange') ||
+                                            target.contains('outlook') ||
+                                            target.contains('microsoft')
+                                        ? const Color(0xFF0A84FF)
+                                        : p.muted,
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Text(
+                                choices[target] ?? 'Trên máy · AppContact',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.text,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
+                            Icon(
+                              CupertinoIcons.chevron_up_chevron_down,
+                              size: 16,
+                              color: p.muted,
+                            ),
                           ],
-                        ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -980,7 +1004,39 @@ Future<AppContact?> editPerson(
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+                  if (contact.id.startsWith('sys_'))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.green.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            CupertinoIcons.arrow_2_circlepath_circle_fill,
+                            color: p.green,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Sửa & tự động đẩy đồng bộ trực tiếp online',
+                              style: TextStyle(
+                                color: p.green,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   Container(
                     decoration: BoxDecoration(
                       color: p.card,
