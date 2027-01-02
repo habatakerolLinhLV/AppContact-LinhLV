@@ -7,6 +7,7 @@ import '../../core/theme/apple_theme.dart';
 import '../../core/update/update_service.dart';
 import '../../data/datasources/android_accounts_ds.dart';
 import '../controllers/contact_controller.dart';
+import 'phone_normalizer_sheet.dart';
 import 'update_dialog.dart';
 import 'upload_sync_sheet.dart';
 
@@ -618,6 +619,41 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      color: p.background,
+                      borderRadius: BorderRadius.circular(14),
+                      onPressed: () => showPhoneNormalizerSheet(
+                        context,
+                        widget.controller,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            CupertinoIcons.phone_badge_plus,
+                            size: 16,
+                            color: p.blue,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Chuẩn hoá SĐT (+84 / 11→10 số VN)',
+                            style: TextStyle(
+                              color: p.text,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 10),
 

@@ -3,6 +3,7 @@ import 'package:app_contact/presentation/controllers/contact_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app_contact/core/update/update_service.dart';
 import 'package:app_contact/core/utils/ott_launcher.dart';
+import 'package:app_contact/core/utils/phone_normalizer.dart';
 import 'package:app_contact/data/datasources/file_import_ds.dart';
 import 'package:app_contact/data/repositories/contact_repository.dart';
 import 'package:app_contact/domain/models/contact_model.dart';
@@ -281,5 +282,43 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
 
     expect(parsed[1].displayName, 'A Đức PGĐ KVH');
     expect(parsed[1].phones, ['+84 904191491']);
+  });
+
+  test('v5.6.0: PhoneNormalizer handles +84 <-> 0, VN 11->10 digits, and intra-contact dedupe', () {
+    const toZero = PhoneNormalizeOptions(
+      formatMode: PhoneFormatMode.toZeroLocal,
+      convertVn11To10: true,
+      cleanWhitespace: true,
+      deduplicateWithinContact: true,
+    );
+    expect(PhoneNormalizer.normalizeSingle('+84 985 035 187', toZero), '0985035187');
+    expect(PhoneNormalizer.normalizeSingle('0168 456 7890', toZero), '0384567890');
+    expect(PhoneNormalizer.normalizeSingle('+84 126 123 4567', toZero), '0761234567');
+    expect(PhoneNormalizer.normalizeSingle('0123-456-7890', toZero), '0834567890');
+    expect(PhoneNormalizer.normalizeSingle('0188 111 2222', toZero), '0581112222');
+    expect(PhoneNormalizer.normalizeSingle('0199 333 4444', toZero), '0593334444');
+
+    const toPlus84 = PhoneNormalizeOptions(
+      formatMode: PhoneFormatMode.toPlus84,
+      convertVn11To10: true,
+      cleanWhitespace: true,
+      deduplicateWithinContact: true,
+    );
+    expect(PhoneNormalizer.normalizeSingle('0985 035 187', toPlus84), '+84985035187');
+    expect(PhoneNormalizer.normalizeSingle('0168-456-7890', toPlus84), '+84384567890');
+
+    final sample = AppContact(
+      id: 'c1',
+      displayName: 'Nguyễn Văn A',
+      phoneNumber: '+84 985 035 187',
+      phones: const ['0381112222', '0168 111 2222'],
+      sources: const [ContactSource.device],
+      updatedAt: DateTime(2027),
+    );
+    final preview = PhoneNormalizer.preview([sample], toZero);
+    expect(preview.totalContacts, 1);
+    expect(preview.totalConverted11To10, 1);
+    expect(preview.totalDeduped, 1);
+    expect(preview.changes.first.newPhones, ['0985035187', '0381112222']);
   });
 }

@@ -16,6 +16,7 @@ import '../widgets/contact_avatar.dart';
 import '../widgets/contact_entry.dart';
 import '../widgets/contact_detail_view.dart';
 import '../widgets/ott_icons.dart';
+import '../widgets/phone_normalizer_sheet.dart';
 import '../widgets/update_dialog.dart';
 import '../widgets/upload_sync_sheet.dart';
 
@@ -360,6 +361,14 @@ class _HomeScreenState extends State<HomeScreen> {
                               );
                             }
                           },
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          leading: const Icon(CupertinoIcons.phone_badge_plus),
+                          title: const Text('Chuẩn hoá SĐT (+84 / 10 số)'),
+                          onTap: () => showPhoneNormalizerSheet(context, ctrl),
                         ),
                       ),
                       Material(

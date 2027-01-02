@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
+import '../../core/utils/phone_normalizer.dart';
 import '../../data/datasources/android_accounts_ds.dart';
 import '../../data/datasources/file_import_ds.dart';
 import '../../data/local/app_database.dart';
@@ -1205,6 +1206,73 @@ class ContactController extends ChangeNotifier {
       } catch (_) {}
     }
     return (created: created, updated: updated);
+  }
+
+  PhoneNormalizePreview previewPhoneNormalization(PhoneNormalizeOptions options) {
+    return PhoneNormalizer.preview(_allContacts, options);
+  }
+
+  Future<({int localUpdated, int googleSynced})> applyPhoneNormalization({
+    required PhoneNormalizeOptions options,
+    bool syncToGoogle = true,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final preview = PhoneNormalizer.preview(_allContacts, options);
+    if (preview.isEmpty) return (localUpdated: 0, googleSynced: 0);
+
+    final updatedById = <String, AppContact>{};
+    String? googleToken;
+    if (syncToGoogle && session.isGoogleSignedIn && !session.googleDemoMode) {
+      googleToken = session.googleAccessToken;
+    }
+
+    var done = 0;
+    final total = preview.changes.length;
+    var googleSynced = 0;
+
+    for (final change in preview.changes) {
+      final old = change.contact;
+      final updated = old.copyWith(
+        phoneNumber: change.newPhones.first,
+        phones: change.newPhones,
+        updatedAt: DateTime.now(),
+      );
+      updatedById[old.id] = updated;
+
+      if (googleToken != null && old.id.startsWith('google_personal_people/')) {
+        try {
+          final resourceName = old.id.replaceFirst('google_personal_', '');
+          await _auth.updateGoogleContactFull(
+            accessToken: googleToken,
+            resourceName: resourceName,
+            displayName: updated.displayName,
+            phones: updated.phones,
+            emails: updated.emails,
+            company: updated.department,
+            jobTitle: updated.jobTitle,
+            address: updated.officeLocation,
+            notes: updated.notes,
+          );
+          googleSynced++;
+        } catch (_) {}
+      }
+
+      done++;
+      onProgress?.call(done, total);
+    }
+
+    if (updatedById.isNotEmpty) {
+      _allContacts = [
+        for (final c in _allContacts) updatedById[c.id] ?? c,
+      ];
+      _invalidateFilteredViews();
+      notifyListeners();
+      try {
+        await AppDatabase.instance.replaceAllContacts(_allContacts);
+      } catch (_) {}
+    }
+
+    return (localUpdated: updatedById.length, googleSynced: googleSynced);
   }
 
   Future<void> saveOAuthConfig(OAuthConfig config) async {
