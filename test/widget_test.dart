@@ -222,7 +222,10 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(parsed.first.department, 'SeABank · Khối CNTT');
     expect(parsed.first.jobTitle, 'Trưởng phòng');
     expect(parsed.first.officeLocation, '198 Trần Quang Khải, Hà Nội');
-    expect(parsed.first.notes, 'Liên hệ giờ hành chính');
+    expect(parsed.first.notes, contains('Biệt danh: quan.nm'));
+    expect(parsed.first.notes, contains('Ngày sinh: 1988-05-12'));
+    expect(parsed.first.notes, contains('Mã NV: SB01234'));
+    expect(parsed.first.notes, contains('Liên hệ giờ hành chính'));
 
     final existing = [
       // Matched by phone, but jobTitle & department changed -> should go into toUpdate!
@@ -256,5 +259,27 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(dedupedAgain.newContacts, isEmpty);
     expect(dedupedAgain.toUpdate, isEmpty);
     expect(dedupedAgain.duplicates.length, 1);
+  });
+
+  test('v5.5.0: parses Google Contacts export CSV with split names and multi-line Notes', () {
+    const googleCsv =
+        'First Name,Middle Name,Last Name,Nickname,Organization Name,Organization Title,Organization Department,Birthday,Notes,Labels,E-mail 1 - Value,Phone 1 - Value,Phone 2 - Value,Custom Field 1 - Label,Custom Field 1 - Value\n'
+        'Chị Trang GĐK,, ,trang.ntt23,SeABank KVH,Giám đốc Khối Vận hành,Khối Vận hành,1979-04-20,"17/6/2020 Bổ nhiệm\nSB09907 - Hà Nội",SeABank All ::: * myContacts,trang.ntt23@seabank.com.vn,+84 902299789,+84 246638,SeABank,SB09907\n'
+        'A Đức,PGĐ,KVH,,,,,,,,,+84 904191491,,,\n';
+
+    final parsed = FileImportDataSource.parseCsv(googleCsv);
+    expect(parsed.length, 2);
+    expect(parsed[0].displayName, 'Chị Trang GĐK');
+    expect(parsed[0].department, 'SeABank KVH · Khối Vận hành');
+    expect(parsed[0].jobTitle, 'Giám đốc Khối Vận hành');
+    expect(parsed[0].phones.length, 2);
+    expect(parsed[0].emails, ['trang.ntt23@seabank.com.vn']);
+    expect(parsed[0].notes, contains('Biệt danh: trang.ntt23'));
+    expect(parsed[0].notes, contains('Ngày sinh: 1979-04-20'));
+    expect(parsed[0].notes, contains('SeABank: SB09907'));
+    expect(parsed[0].notes, contains('17/6/2020 Bổ nhiệm\nSB09907 - Hà Nội'));
+
+    expect(parsed[1].displayName, 'A Đức PGĐ KVH');
+    expect(parsed[1].phones, ['+84 904191491']);
   });
 }

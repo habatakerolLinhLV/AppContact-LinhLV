@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:xml/xml.dart';
 
 import '../../domain/models/contact_model.dart';
 
@@ -38,17 +41,16 @@ class UploadDedupeResult {
   int get total => newContacts.length + toUpdate.length + duplicates.length;
 }
 
-/// Imports corporate/personal contacts from standard vCard (.vcf) or CSV (.csv)
-/// files (exported from Microsoft Outlook, Excel, Google Contacts, or iCloud)
-/// on both Mobile (Android/iOS) and PC (Windows/macOS/Linux).
+/// Imports corporate/personal contacts from Google Contacts CSV (.csv),
+/// Excel (.xlsx), or vCard (.vcf) files on both Mobile and PC.
 class FileImportDataSource {
   static const String sampleCsvFileName = 'AppContact_Mau_Upload.csv';
 
   static String buildSampleCsvContent() {
     return '\uFEFF${[
-      'Họ và tên,Số điện thoại 1 (Di động),Số điện thoại 2 (Cơ quan),Email 1,Email 2,Công ty / Cơ quan,Phòng ban,Chức vụ,Địa chỉ,Ghi chú',
-      'Nguyễn Minh Quân,0912345678,02438221100,quan.nm@seabank.com.vn,,SeABank,Khối CNTT,Trưởng phòng,"198 Trần Quang Khải, Hà Nội",Liên hệ giờ hành chính',
-      'Trần Thu Hà,0987654321,,ha.tt@partner.vn,thuhafpt@gmail.com,FPT Software,Dự án Bank,Quản lý dự án,"Khu CNC Hòa Lạc, Hà Nội",Đối tác triển khai',
+      'Họ và tên,Biệt danh,Số điện thoại 1 (Di động),Số điện thoại 2 (Cơ quan),Email 1,Email 2,Công ty / Cơ quan,Phòng ban,Chức vụ,Địa chỉ,Ngày sinh,Mã NV / Custom,Nhãn (Labels),Ghi chú',
+      'Nguyễn Minh Quân,quan.nm,0912345678,02438221100,quan.nm@seabank.com.vn,,SeABank,Khối CNTT,Trưởng phòng,"198 Trần Quang Khải, Hà Nội",1988-05-12,SB01234,SeABank All ::: Khối CNTT,Liên hệ giờ hành chính',
+      'Trần Thu Hà,ha.tt,0987654321,,ha.tt@partner.vn,thuhafpt@gmail.com,FPT Software,Dự án Bank,Quản lý dự án,"Khu CNC Hòa Lạc, Hà Nội",1990-10-20,FPT8899,Đối tác,Đầu mối tích hợp hệ thống',
     ].join('\n')}';
   }
 
@@ -76,33 +78,40 @@ class FileImportDataSource {
     );
   }
 
-  /// Picks and parses a `.csv` or `.vcf` file on both Mobile and PC.
+  /// Picks and parses a `.csv`, `.xlsx`, or `.vcf` file on both Mobile and PC.
   Future<List<AppContact>> pickContactsFromFile() async {
     final picked = await FilePicker.pickFiles(
-      dialogTitle: 'Chọn file danh bạ (.csv hoặc .vcf)',
+      dialogTitle: 'Chọn file danh bạ (.csv, .xlsx hoặc .vcf)',
       type: FileType.custom,
-      allowedExtensions: const ['csv', 'vcf'],
+      allowedExtensions: const ['csv', 'xlsx', 'vcf'],
     );
     if (picked.isEmpty) return [];
 
     final file = picked.first;
-    String content = '';
-    if (file.path != null) {
-      content = await File(file.path!).readAsString();
-    }
-    if (content.trim().isEmpty) return [];
+    final path = file.path;
+    if (path == null || path.isEmpty) return [];
 
-    final parsed = parseContactsContent(content);
+    final lower = path.toLowerCase();
+    List<AppContact> parsed;
+    if (lower.endsWith('.xlsx')) {
+      final bytes = await File(path).readAsBytes();
+      parsed = parseXlsxBytes(bytes);
+    } else {
+      final rawBytes = await File(path).readAsBytes();
+      final content = utf8.decode(rawBytes, allowMalformed: true);
+      if (content.trim().isEmpty) return [];
+      parsed = parseContactsContent(content);
+    }
+
     if (parsed.isEmpty) {
       throw Exception(
-        'Không tìm thấy liên hệ hợp lệ trong file (hỗ trợ .csv UTF-8 và .vcf vCard).',
+        'Không tìm thấy liên hệ hợp lệ trong file (hỗ trợ Google .csv, Excel .xlsx và .vcf vCard).',
       );
     }
     return parsed;
   }
 
-  /// Exports the 10-column UTF-8 BOM sample CSV template on both Mobile and PC.
-  /// Returns a status message describing where the file was saved/shared.
+  /// Exports the 14-column UTF-8 BOM sample CSV template on both Mobile and PC.
   Future<String> exportSampleCsv() async {
     final bytes = utf8.encode(buildSampleCsvContent());
     if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
@@ -129,7 +138,7 @@ class FileImportDataSource {
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(outFile.path, mimeType: 'text/csv')],
-        text: 'File mẫu Upload danh bạ AppContact (10 trường chuẩn Excel UTF-8)',
+        text: 'File mẫu Upload danh bạ AppContact (chuẩn Google & Excel UTF-8)',
       ),
     );
     return 'Đã tạo file mẫu $sampleCsvFileName';
@@ -243,7 +252,6 @@ class FileImportDataSource {
   ) {
     final changes = <String>[];
 
-    // Phones: add any new normalized phones
     final existingPhoneKeys = existing.phones.map(_phoneDedupeKey).toSet();
     final mergedPhones = [...existing.phones];
     for (final p in uploaded.phones) {
@@ -255,7 +263,6 @@ class FileImportDataSource {
       }
     }
 
-    // Emails: add any new emails
     final existingEmailKeys =
         existing.emails.map((e) => e.trim().toLowerCase()).toSet();
     final mergedEmails = [...existing.emails];
@@ -316,7 +323,7 @@ class FileImportDataSource {
       uploaded.officeLocation,
     );
     final newNotes = pickField(
-      'Ghi chú',
+      'Ghi chú / Thông tin bổ sung',
       existing.notes,
       uploaded.notes,
       ignoreDefaultImportNote: true,
@@ -351,6 +358,84 @@ class FileImportDataSource {
       return parseVCard(content);
     }
     return parseCsv(content);
+  }
+
+  /// Parses an Excel `.xlsx` file (first worksheet) into AppContact records.
+  static List<AppContact> parseXlsxBytes(Uint8List bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final sharedStrings = <String>[];
+
+    final ssFile = archive.findFile('xl/sharedStrings.xml');
+    if (ssFile != null) {
+      final ssXml = XmlDocument.parse(utf8.decode(ssFile.content as List<int>));
+      for (final si in ssXml.findAllElements('si')) {
+        final buf = StringBuffer();
+        for (final t in si.findAllElements('t')) {
+          buf.write(t.innerText);
+        }
+        sharedStrings.add(buf.toString());
+      }
+    }
+
+    final sheetFile = archive.findFile('xl/worksheets/sheet1.xml');
+    if (sheetFile == null) return [];
+    final sheetXml = XmlDocument.parse(
+      utf8.decode(sheetFile.content as List<int>),
+    );
+
+    int colRefToIndex(String ref) {
+      var col = 0;
+      for (final code in ref.codeUnits) {
+        if (code >= 65 && code <= 90) {
+          col = col * 26 + (code - 64);
+        } else {
+          break;
+        }
+      }
+      return col > 0 ? col - 1 : 0;
+    }
+
+    final table = <List<String>>[];
+    for (final rowEl in sheetXml.findAllElements('row')) {
+      final rowMap = <int, String>{};
+      var maxCol = -1;
+      for (final c in rowEl.findElements('c')) {
+        final ref = c.getAttribute('r') ?? '';
+        final colIdx = ref.isNotEmpty ? colRefToIndex(ref) : maxCol + 1;
+        if (colIdx > maxCol) maxCol = colIdx;
+
+        final type = c.getAttribute('t');
+        String val = '';
+        if (type == 'inlineStr') {
+          val = c.findAllElements('t').map((e) => e.innerText).join();
+        } else {
+          final vEl = c.getElement('v');
+          if (vEl != null) {
+            final raw = vEl.innerText;
+            if (type == 's') {
+              final idx = int.tryParse(raw) ?? -1;
+              if (idx >= 0 && idx < sharedStrings.length) {
+                val = sharedStrings[idx];
+              }
+            } else {
+              val = raw;
+            }
+          }
+        }
+        rowMap[colIdx] = val;
+      }
+      if (maxCol >= 0) {
+        final rowList = List<String>.generate(
+          maxCol + 1,
+          (i) => rowMap[i] ?? '',
+        );
+        if (rowList.any((cell) => cell.trim().isNotEmpty)) {
+          table.add(rowList);
+        }
+      }
+    }
+
+    return _parseTableRows(table);
   }
 
   static List<AppContact> parseVCard(String content) {
@@ -434,63 +519,130 @@ class FileImportDataSource {
   }
 
   static List<AppContact> parseCsv(String content) {
-    final lines = content
-        .replaceFirst('\uFEFF', '')
-        .split(RegExp(r'\r?\n'))
-        .where((l) => l.trim().isNotEmpty)
-        .toList();
-    if (lines.length < 2) return [];
+    final table = _parseCsvTable(content.replaceFirst('\uFEFF', ''));
+    return _parseTableRows(table);
+  }
 
-    final headers = _splitCsvLine(lines.first)
+  /// Parses both Google Contacts Export/Template format (First/Middle/Last Name,
+  /// Organization Name/Department/Title, Phone N - Value, E-mail N - Value,
+  /// Address 1 - *, Birthday, Custom Field, Labels, Notes) AND Vietnamese CSV/XLSX.
+  static List<AppContact> _parseTableRows(List<List<String>> table) {
+    if (table.length < 2) return [];
+
+    final headers = table.first
         .map((h) => AppContact.removeVietnameseDiacritics(h.trim()))
         .toList();
 
-    int findCol(List<String> candidates) {
-      for (final cand in candidates) {
-        final idx = headers.indexWhere((h) => h.contains(cand));
+    int findExactOrContains(List<String> exact, [List<String> contains = const []]) {
+      for (final e in exact) {
+        final idx = headers.indexWhere((h) => h == e);
+        if (idx >= 0) return idx;
+      }
+      for (final c in contains) {
+        final idx = headers.indexWhere((h) => h.contains(c));
         if (idx >= 0) return idx;
       }
       return -1;
     }
 
-    final nameIdx = findCol(
-      ['ho va ten', 'ho ten', 'display name', 'full name', 'name', 'ten'],
-    );
-    List<int> findCols(List<String> candidates) => [
+    List<int> findValueCols(List<String> candidates) => [
           for (var i = 0; i < headers.length; i++)
             if (candidates.any(headers[i].contains) &&
-                !headers[i].contains('type') &&
-                !headers[i].contains('label'))
+                !headers[i].contains('label') &&
+                !headers[i].contains('type'))
               i,
         ];
 
-    final phoneCols =
-        findCols(['dien thoai', 'sdt', 'mobile', 'phone', 'so dt']);
-    final emailCols = findCols(['email', 'e-mail', 'mail']);
-    final companyIdx = findCol(['cong ty', 'co quan', 'company', 'organization']);
-    final deptIdx = findCol(['phong ban', 'don vi', 'department', 'bo phan', 'org']);
-    final titleIdx = findCol(['chuc vu', 'chuc danh', 'job title', 'title']);
-    final addrIdx = findCol(['dia chi', 'address', 'noi o', 'van phong']);
-    final notesIdx = findCol(['ghi chu', 'notes', 'note', 'mo ta']);
+    // Name columns (explicitly avoid Phonetic/Organization/File As collisions)
+    final fullNameIdx = findExactOrContains(
+      ['ho va ten', 'ho ten', 'full name', 'display name', 'name'],
+      ['ho va ten', 'ho ten', 'display name', 'full name'],
+    );
+    final prefixIdx = findExactOrContains(['name prefix']);
+    final firstNameIdx = findExactOrContains(['first name']);
+    final middleNameIdx = findExactOrContains(['middle name']);
+    final lastNameIdx = findExactOrContains(['last name']);
+    final suffixIdx = findExactOrContains(['name suffix']);
+    final nicknameIdx = findExactOrContains(['nickname', 'biet danh'], ['biet danh']);
 
-    if (nameIdx < 0 && phoneCols.isEmpty && emailCols.isEmpty) return [];
+    final phoneCols = findValueCols(['dien thoai', 'sdt', 'mobile', 'phone', 'so dt']);
+    final emailCols = findValueCols(['e-mail', 'email', 'mail']);
+
+    final companyIdx = findExactOrContains(
+      ['organization name', 'cong ty', 'co quan', 'company'],
+      ['cong ty', 'co quan', 'organization name'],
+    );
+    final deptIdx = findExactOrContains(
+      ['organization department', 'phong ban', 'don vi', 'department', 'bo phan'],
+      ['phong ban', 'don vi', 'organization department', 'department'],
+    );
+    final titleIdx = findExactOrContains(
+      ['organization title', 'chuc vu', 'chuc danh', 'job title', 'title'],
+      ['chuc vu', 'chuc danh', 'organization title', 'job title'],
+    );
+
+    final addrCols = [
+      for (final colName in [
+        'dia chi',
+        'address 1 - formatted',
+        'address 1 - street',
+        'address 1 - extended address',
+        'address 1 - city',
+        'address 1 - region',
+        'address 1 - country',
+      ])
+        headers.indexWhere((h) => h == colName || (colName == 'dia chi' && h.contains('dia chi'))),
+    ].where((i) => i >= 0).toList();
+
+    final birthdayIdx = findExactOrContains(['birthday', 'ngay sinh'], ['ngay sinh']);
+    final customLabelIdx = findExactOrContains(['custom field 1 - label']);
+    final customValIdx = findExactOrContains(
+      ['custom field 1 - value', 'ma nv'],
+      ['custom field 1 - value', 'ma nv'],
+    );
+    final labelsIdx = findExactOrContains(['labels', 'nhan'], ['labels', 'nhan (labels)']);
+    final notesIdx = findExactOrContains(['notes', 'ghi chu', 'note'], ['ghi chu']);
+
+    if (fullNameIdx < 0 &&
+        firstNameIdx < 0 &&
+        lastNameIdx < 0 &&
+        phoneCols.isEmpty &&
+        emailCols.isEmpty) {
+      return [];
+    }
 
     final now = DateTime.now();
     final results = <AppContact>[];
 
-    for (var i = 1; i < lines.length; i++) {
-      final cols = _splitCsvLine(lines[i]);
+    for (var i = 1; i < table.length; i++) {
+      final cols = table[i];
       String? pick(int idx) =>
           (idx >= 0 && idx < cols.length && cols[idx].trim().isNotEmpty)
               ? cols[idx].trim()
               : null;
 
-      final name = pick(nameIdx);
+      String? displayName = pick(fullNameIdx);
+      if (displayName == null) {
+        final nameParts = [
+          ?pick(prefixIdx),
+          ?pick(firstNameIdx),
+          ?pick(middleNameIdx),
+          ?pick(lastNameIdx),
+          ?pick(suffixIdx),
+        ];
+        if (nameParts.isNotEmpty) {
+          displayName = nameParts.join(' ');
+        }
+      }
+
       final phones = [for (final col in phoneCols) ?pick(col)];
-      final emails = [for (final col in emailCols) ?pick(col)];
+      final emails = [
+        for (final col in emailCols)
+          if (pick(col) != null) pick(col)!,
+      ];
       final phone = AppContact.sortPhones(phones).firstOrNull;
       final email = emails.firstOrNull;
-      if (name == null && phone == null && email == null) continue;
+      if (displayName == null && phone == null && email == null) continue;
 
       final company = pick(companyIdx);
       final dept = pick(deptIdx);
@@ -499,17 +651,47 @@ class FileImportDataSource {
         if (dept != null && dept != company) dept,
       ].join(' · ');
 
+      final addrParts = <String>[
+        for (final col in addrCols) ?pick(col),
+      ];
+      final address = addrParts.isNotEmpty ? addrParts.join(', ') : null;
+
+      // Combine rich metadata into notes so nothing is lost on Google or Windows
+      final noteLines = <String>[];
+      final nickname = pick(nicknameIdx);
+      if (nickname != null) noteLines.add('Biệt danh: $nickname');
+      final birthday = pick(birthdayIdx);
+      if (birthday != null) noteLines.add('Ngày sinh: $birthday');
+      final customVal = pick(customValIdx);
+      if (customVal != null) {
+        final customLbl = pick(customLabelIdx) ?? 'Mã NV';
+        noteLines.add('$customLbl: $customVal');
+      }
+      final labels = pick(labelsIdx);
+      if (labels != null) {
+        final cleanLabels = labels
+            .split(':::')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty && !s.startsWith('*'))
+            .join(', ');
+        if (cleanLabels.isNotEmpty) noteLines.add('Nhóm: $cleanLabels');
+      }
+      final rawNote = pick(notesIdx);
+      if (rawNote != null) noteLines.add(rawNote);
+
       results.add(
         AppContact(
-          id: 'import_csv_${i}_${(email ?? phone ?? name).hashCode}',
-          displayName: name ?? email ?? phone ?? 'Liên hệ',
+          id: 'import_csv_${i}_${(email ?? phone ?? displayName).hashCode}',
+          displayName: displayName ?? email ?? phone ?? 'Liên hệ',
           phones: phones,
           emails: emails,
           department: combinedOrg.isNotEmpty ? combinedOrg : null,
           jobTitle: pick(titleIdx),
-          officeLocation: pick(addrIdx),
+          officeLocation: address,
           sources: const [ContactSource.microsoft365],
-          notes: pick(notesIdx) ?? 'Nhập từ file danh bạ CSV / Excel.',
+          notes: noteLines.isNotEmpty
+              ? noteLines.join('\n')
+              : 'Nhập từ file danh bạ CSV / Excel.',
           updatedAt: now,
         ),
       );
@@ -517,23 +699,55 @@ class FileImportDataSource {
     return results;
   }
 
-  static List<String> _splitCsvLine(String line) {
-    final result = <String>[];
-    final buf = StringBuffer();
+  /// RFC-4180 compliant CSV parser supporting multi-line quoted cells & `""` escapes.
+  static List<List<String>> _parseCsvTable(String content) {
+    final rows = <List<String>>[];
+    var currentRow = <String>[];
+    final cell = StringBuffer();
     var inQuotes = false;
-    for (var i = 0; i < line.length; i++) {
-      final ch = line[i];
+
+    // Auto-detect delimiter from first line if outside quotes (',' vs ';')
+    final firstLineEnd = content.indexOf('\n');
+    final headerSample =
+        firstLineEnd >= 0 ? content.substring(0, firstLineEnd) : content;
+    final delimiter =
+        (','.allMatches(headerSample).length >= ';'.allMatches(headerSample).length)
+            ? ','
+            : ';';
+
+    for (var i = 0; i < content.length; i++) {
+      final ch = content[i];
       if (ch == '"') {
-        inQuotes = !inQuotes;
-      } else if ((ch == ',' || ch == ';') && !inQuotes) {
-        result.add(buf.toString());
-        buf.clear();
+        if (inQuotes && i + 1 < content.length && content[i + 1] == '"') {
+          cell.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch == delimiter && !inQuotes) {
+        currentRow.add(cell.toString());
+        cell.clear();
+      } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
+        if (ch == '\r' && i + 1 < content.length && content[i + 1] == '\n') {
+          i++;
+        }
+        currentRow.add(cell.toString());
+        cell.clear();
+        if (currentRow.any((c) => c.trim().isNotEmpty)) {
+          rows.add(currentRow);
+        }
+        currentRow = <String>[];
       } else {
-        buf.write(ch);
+        cell.write(ch);
       }
     }
-    result.add(buf.toString());
-    return result;
+
+    if (cell.isNotEmpty || currentRow.isNotEmpty) {
+      currentRow.add(cell.toString());
+      if (currentRow.any((c) => c.trim().isNotEmpty)) {
+        rows.add(currentRow);
+      }
+    }
+    return rows;
   }
 }
-

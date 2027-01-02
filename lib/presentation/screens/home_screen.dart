@@ -485,6 +485,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             isFavorite: ctrl.isFavorite(selected.id),
                             onToggleFavorite: () =>
                                 ctrl.toggleFavorite(selected.id),
+                            onEdit: () => editPerson(context, ctrl, selected),
                             enableHero: false,
                           ),
                   ),

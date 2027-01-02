@@ -15,12 +15,14 @@ class ContactDetailView extends StatelessWidget {
     required this.contact,
     this.isFavorite = false,
     this.onToggleFavorite,
+    this.onEdit,
     this.enableHero = false,
   });
 
   final AppContact contact;
   final bool isFavorite;
   final VoidCallback? onToggleFavorite;
+  final VoidCallback? onEdit;
   final bool enableHero;
 
   Future<void> _tryLaunch(
@@ -233,10 +235,11 @@ class ContactDetailView extends StatelessWidget {
                       'ứng dụng Mail',
                     ),
                   ),
-                if (contact.department != null &&
-                    contact.department!.isNotEmpty)
+                if ((contact.jobTitle != null && contact.jobTitle!.isNotEmpty) ||
+                    (contact.department != null &&
+                        contact.department!.isNotEmpty))
                   _InfoRow(
-                    label: 'phòng ban',
+                    label: 'công việc',
                     value: [
                       contact.jobTitle,
                       contact.department,
@@ -246,9 +249,16 @@ class ContactDetailView extends StatelessWidget {
                 if (contact.officeLocation != null &&
                     contact.officeLocation!.isNotEmpty)
                   _InfoRow(
-                    label: 'nơi làm việc',
+                    label: 'địa chỉ / nơi làm việc',
                     value: contact.officeLocation!,
                     showTopDivider: true,
+                  ),
+                if (contact.notes != null && contact.notes!.trim().isNotEmpty)
+                  _InfoRow(
+                    label: 'ghi chú & chi tiết',
+                    value: contact.notes!.trim(),
+                    showTopDivider: true,
+                    onTap: () => _copy(context, contact.notes!.trim(), 'ghi chú'),
                   ),
               ],
             ),
@@ -296,6 +306,24 @@ class ContactDetailView extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onEdit != null) ...[
+                  Divider(height: 1, color: p.border),
+                  Material(
+                    color: Colors.transparent,
+                    child: ListTile(
+                      title: Text(
+                        'Sửa liên hệ',
+                        style: TextStyle(color: p.blue, fontSize: 14),
+                      ),
+                      trailing: Icon(
+                        CupertinoIcons.pencil,
+                        size: 16,
+                        color: p.blue,
+                      ),
+                      onTap: onEdit,
+                    ),
+                  ),
+                ],
                 Divider(height: 1, color: p.border),
                 Material(
                   color: Colors.transparent,

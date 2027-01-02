@@ -30,7 +30,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
   UploadDedupeResult? _result;
   bool _loadingFile = false;
   bool _syncing = false;
-  bool _includeUpdates = true;
+  int _uploadMode = 1; // 0: Upload mới, 1: Upload bổ sung (Mới + Cập nhật thay đổi)
   int _doneCount = 0;
   int _totalCount = 0;
   int _previewTab = 0; // 0: new, 1: updates, 2: unchanged
@@ -82,7 +82,8 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
   Future<void> _syncToGoogle() async {
     final res = _result;
     if (res == null) return;
-    final updates = _includeUpdates ? res.toUpdate : const <UpdateUploadItem>[];
+    final updates =
+        _uploadMode == 1 ? res.toUpdate : const <UpdateUploadItem>[];
     final total = res.newContacts.length + updates.length;
     if (total == 0) return;
 
@@ -110,10 +111,10 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
       setState(() {
         _syncing = false;
         _statusMessage =
-            'Đã đồng bộ Google: thêm mới ${summary.created}, cập nhật ${summary.updated} (bỏ qua ${res.duplicates.length} giống hệt).';
+            'Đã đồng bộ Google: thêm mới ${summary.created}, bổ sung/cập nhật ${summary.updated} (bỏ qua ${res.duplicates.length} giống hệt).';
         _result = UploadDedupeResult(
           newContacts: const [],
-          toUpdate: _includeUpdates ? const [] : res.toUpdate,
+          toUpdate: _uploadMode == 1 ? const [] : res.toUpdate,
           duplicates: res.duplicates,
         );
       });
@@ -129,7 +130,8 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
   Future<void> _saveLocalOnly() async {
     final res = _result;
     if (res == null) return;
-    final updates = _includeUpdates ? res.toUpdate : const <UpdateUploadItem>[];
+    final updates =
+        _uploadMode == 1 ? res.toUpdate : const <UpdateUploadItem>[];
     final toSave = [
       ...res.newContacts,
       ...updates.map((u) => u.mergedContact),
@@ -149,7 +151,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
             'Đã lưu ${toSave.length} liên hệ vào máy (bỏ qua ${res.duplicates.length} giống hệt).';
         _result = UploadDedupeResult(
           newContacts: const [],
-          toUpdate: _includeUpdates ? const [] : res.toUpdate,
+          toUpdate: _uploadMode == 1 ? const [] : res.toUpdate,
           duplicates: res.duplicates,
         );
       });
@@ -168,15 +170,15 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
     final res = _result;
     final googleEmail = widget.controller.session.googleEmail;
     final updateCount =
-        (res != null && _includeUpdates) ? res.toUpdate.length : 0;
+        (res != null && _uploadMode == 1) ? res.toUpdate.length : 0;
     final actionTotal = (res?.newContacts.length ?? 0) + updateCount;
 
     String actionLabel() {
       final n = res?.newContacts.length ?? 0;
       final u = updateCount;
-      if (n > 0 && u > 0) return 'Đẩy $n mới & Cập nhật $u lên Google';
-      if (u > 0) return 'Cập nhật $u liên hệ thay đổi lên Google';
-      return 'Đẩy $n liên hệ mới lên Google';
+      if (n > 0 && u > 0) return 'Upload mới $n & Bổ sung $u lên Google';
+      if (u > 0) return 'Upload bổ sung $u liên hệ lên Google';
+      return 'Upload mới $n liên hệ lên Google';
     }
 
     return Container(
@@ -265,12 +267,40 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '1. TẢI FILE MẪU & CHỌN FILE (.CSV / .VCF)',
+                            '1. CHỌN CHẾ ĐỘ & FILE (.CSV / .XLSX / .VCF)',
                             style: TextStyle(
                               color: p.muted,
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: CupertinoSlidingSegmentedControl<int>(
+                              groupValue: _uploadMode,
+                              children: const {
+                                0: Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 6),
+                                  child: Text(
+                                    'Upload mới',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                1: Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 6),
+                                  child: Text(
+                                    'Upload bổ sung',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              },
+                              onValueChanged: _syncing
+                                  ? (_) {}
+                                  : (v) {
+                                      if (v != null) setState(() => _uploadMode = v);
+                                    },
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -325,7 +355,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            '10 trường chuẩn Excel UTF-8: Họ tên · SĐT 1 · SĐT 2 · Email 1 · Email 2 · Công ty · Phòng ban · Chức vụ · Địa chỉ · Ghi chú.',
+                            'Hỗ trợ file xuất từ Google (contacts.csv), Excel (.xlsx) và .vcf với đầy đủ: Họ tên, Biệt danh, SĐT, Email, Công ty, Phòng ban, Chức vụ, Địa chỉ, Ngày sinh, Mã NV, Nhãn & Ghi chú.',
                             style: TextStyle(
                               color: p.muted,
                               fontSize: 11.5,
@@ -423,30 +453,15 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                             ),
                             if (res.toUpdate.isNotEmpty) ...[
                               const SizedBox(height: 10),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'Cập nhật cả ${res.toUpdate.length} CBNV đổi chức danh / phòng ban',
-                                      style: TextStyle(
-                                        color: p.text,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                  CupertinoSwitch(
-                                    value: _includeUpdates,
-                                    activeTrackColor: p.blue,
-                                    onChanged: _syncing
-                                        ? null
-                                        : (v) => setState(
-                                            () => _includeUpdates = v,
-                                          ),
-                                  ),
-                                ],
+                              Text(
+                                _uploadMode == 1
+                                    ? 'Chế độ Upload bổ sung: sẽ cập nhật ${res.toUpdate.length} CBNV có thay đổi chức danh / phòng ban / thông tin.'
+                                    : 'Chế độ Upload mới: đang bỏ qua ${res.toUpdate.length} liên hệ đã có (chuyển sang "Upload bổ sung" để cập nhật).',
+                                style: TextStyle(
+                                  color: _uploadMode == 1 ? p.blue : p.muted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ],
                             if (_syncing && _totalCount > 0) ...[
