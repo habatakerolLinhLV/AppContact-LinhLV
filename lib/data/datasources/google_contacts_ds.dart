@@ -38,7 +38,7 @@ class GoogleContactsDataSource {
     List<AppContact>? prevDir;
     List<AppContact>? prevPersonal;
     List<AppContact>? prevOther;
-    if (previousContacts != null && previousContacts.isNotEmpty) {
+    if (previousContacts != null) {
       prevDir = [];
       prevPersonal = [];
       prevOther = [];
@@ -107,7 +107,7 @@ class GoogleContactsDataSource {
     String? accountEmail,
     List<AppContact>? previousContacts,
   }) async {
-    final hasBaseline = previousContacts != null && previousContacts.isNotEmpty;
+    final hasBaseline = previousContacts != null;
     final savedToken = hasBaseline
         ? await _cursors.read('google', 'connections', accountEmail)
         : null;
@@ -201,9 +201,7 @@ class GoogleContactsDataSource {
       }
     } while (pageToken != null);
 
-    if (nextSyncToken != null) {
-      await _cursors.write('google', 'connections', accountEmail, nextSyncToken);
-    }
+    await _cursors.write('google', 'connections', accountEmail, nextSyncToken);
     return byId.values.toList();
   }
 
@@ -215,7 +213,7 @@ class GoogleContactsDataSource {
     // Consumer @gmail.com accounts never have a Workspace Domain Directory.
     if (isConsumerGmail(accountEmail)) return const [];
 
-    final hasBaseline = previousContacts != null && previousContacts.isNotEmpty;
+    final hasBaseline = previousContacts != null;
     final savedToken = hasBaseline
         ? await _cursors.read('google', 'directory', accountEmail)
         : null;
@@ -303,14 +301,13 @@ class GoogleContactsDataSource {
     } on DioException catch (e) {
       final code = e.response?.statusCode;
       if (syncToken == null && pagesRead == 0 && (code == 400 || code == 403)) {
+        await _cursors.write('google','directory',accountEmail,null);
         return [];
       }
       rethrow;
     }
 
-    if (nextSyncToken != null) {
-      await _cursors.write('google', 'directory', accountEmail, nextSyncToken);
-    }
+    await _cursors.write('google', 'directory', accountEmail, nextSyncToken);
     return byId.values.toList();
   }
 
@@ -319,7 +316,7 @@ class GoogleContactsDataSource {
     String? accountEmail,
     List<AppContact>? previousContacts,
   }) async {
-    final hasBaseline = previousContacts != null && previousContacts.isNotEmpty;
+    final hasBaseline = previousContacts != null;
     final savedToken = hasBaseline
         ? await _cursors.read('google', 'other', accountEmail)
         : null;
@@ -405,14 +402,13 @@ class GoogleContactsDataSource {
     } on DioException catch (e) {
       final code = e.response?.statusCode;
       if (syncToken == null && pagesRead == 0 && (code == 400 || code == 403)) {
+        await _cursors.write('google','other',accountEmail,null);
         return [];
       }
       rethrow;
     }
 
-    if (nextSyncToken != null) {
-      await _cursors.write('google', 'other', accountEmail, nextSyncToken);
-    }
+    await _cursors.write('google', 'other', accountEmail, nextSyncToken);
     return byId.values.toList();
   }
 

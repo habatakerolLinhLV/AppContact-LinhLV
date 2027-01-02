@@ -1,14 +1,29 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// A provider may fetch multiple pages and channels concurrently. Keep each
+/// provider's cursor movements private until its complete snapshot is durable.
+class CursorBatch {
+  final _pending = <(SyncCursorStore, String), Future<void> Function()>{};
+  Future<T> collect<T>(Future<T> Function() fetch) =>
+      runZoned(fetch, zoneValues: {CursorBatch: this});
+
+  Future<void> commit() async {
+    for (final write in _pending.values) {
+      await write();
+    }
+    _pending.clear();
+  }
+}
 
 /// Persists incremental sync cursors (`syncToken` for Google People API and
 /// `@odata.deltaLink` for Microsoft Graph) scoped by account email.
 class SyncCursorStore {
-  SyncCursorStore._()
-      : _memoryOnly = false,
-        _memory = {};
+  SyncCursorStore._() : _memoryOnly = false, _memory = {};
   SyncCursorStore.inMemory([Map<String, String>? initial])
-      : _memoryOnly = true,
-        _memory = Map<String, String>.of(initial ?? const {});
+    : _memoryOnly = true,
+      _memory = Map<String, String>.of(initial ?? const {});
 
   static final SyncCursorStore instance = SyncCursorStore._();
 
@@ -45,6 +60,15 @@ class SyncCursorStore {
   ) async {
     if (accountEmail == null || accountEmail.trim().isEmpty) return;
     final k = _key(provider, channel, accountEmail);
+    final batch = Zone.current[CursorBatch] as CursorBatch?;
+    if (batch != null) {
+      batch._pending[(this, k)] = () => _persist(k, token);
+      return;
+    }
+    await _persist(k, token);
+  }
+
+  Future<void> _persist(String k, String? token) async {
     void writeMem() {
       if (token == null || token.isEmpty) {
         _memory.remove(k);

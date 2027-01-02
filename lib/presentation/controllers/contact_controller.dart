@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -191,12 +192,14 @@ class ContactController extends ChangeNotifier {
 
     unawaited(AvatarCacheService.instance.ensureInitialized());
 
-    // Load preferences, session, OAuth config, and SQLite cached contacts in parallel
-    // so existing contacts appear on screen immediately on the very first frame!
+    // Preferences and account identity load concurrently. Check ownership
+    // before rendering cache. OAuth settings can finish after first paint.
     final prefsFuture = SharedPreferences.getInstance();
     final sessionFuture = _auth.loadSession();
     final configFuture = _auth.loadConfig();
-    final cachedFuture = _repo.getCachedContacts();
+    final cachedFuture = sessionFuture
+        .then(_repo.startupContacts)
+        .onError((Object _, StackTrace _) => const <AppContact>[]);
 
     final prefs = await prefsFuture;
     final savedTheme = prefs.getString(_kThemeMode);
@@ -227,7 +230,6 @@ class ContactController extends ChangeNotifier {
         prefs.getString(_kPortalUrl) ?? 'https://outlook.office.com/people';
 
     session = await sessionFuture;
-    oauthConfig = await configFuture;
     final initialCached = await cachedFuture;
     if (_disposed) return;
 
@@ -237,19 +239,8 @@ class ContactController extends ChangeNotifier {
       notifyListeners();
     }
 
-    // Prune inactive source snapshots asynchronously after showing cached rows.
-    try {
-      final pruned = await _repo.pruneInactive(session);
-      if (_disposed) return;
-      final sortedPruned = ContactRepository.sortContacts(
-        pruned,
-        byFirstName: sortByFirstName,
-      );
-      if (!sameContactList(_allContacts, sortedPruned)) {
-        _setContacts(sortedPruned, alreadySorted: true);
-        notifyListeners();
-      }
-    } catch (_) {}
+    oauthConfig = await configFuture;
+    if (_disposed) return;
 
     // Auto-reload whenever Android finishes syncing an account's contacts.
     _bridge.setOnContactsChanged(() => syncNow(silent: true));
@@ -267,13 +258,16 @@ class ContactController extends ChangeNotifier {
       final y = b[i];
       if (x.id != y.id ||
           x.displayName != y.displayName ||
+          x.department != y.department ||
+          x.jobTitle != y.jobTitle ||
+          !listEquals(x.sources, y.sources) ||
+          !listEquals(x.profiles, y.profiles) ||
           x.subtitle != y.subtitle ||
           x.photoUrl != y.photoUrl ||
           x.officeLocation != y.officeLocation ||
           x.notes != y.notes ||
           x.phones.length != y.phones.length ||
-          x.emails.length != y.emails.length ||
-          x.sources.length != y.sources.length) {
+          x.emails.length != y.emails.length) {
         return false;
       }
       for (var j = 0; j < x.phones.length; j++) {
@@ -416,7 +410,8 @@ class ContactController extends ChangeNotifier {
   }
 
   static final RegExp _unnamedRe = RegExp(r'^[+\d\s().-]+$');
-  static bool isUnnamedContact(AppContact c) => _unnamedRe.hasMatch(c.displayName.trim());
+  static bool isUnnamedContact(AppContact c) =>
+      _unnamedRe.hasMatch(c.displayName.trim());
 
   String? _lastRankNormQ;
   bool _lastRankDomainOnly = false;
@@ -433,7 +428,8 @@ class ContactController extends ChangeNotifier {
     if (normQ.isEmpty) return const [];
     final digitsQ = normQ.replaceAll(_nonDigits, '');
 
-    final canNarrow = _lastRankNormQ != null &&
+    final canNarrow =
+        _lastRankNormQ != null &&
         _lastRankDomainOnly == domainOnly &&
         _lastRankSource == sourceFilter &&
         _lastRankDept == departmentFilter &&
@@ -522,9 +518,7 @@ class ContactController extends ChangeNotifier {
 
   Future<void> setPortalUrl(String raw) async {
     final trimmed = raw.trim();
-    portalUrl = trimmed.isEmpty
-        ? 'https://outlook.office.com/people'
-        : trimmed;
+    portalUrl = trimmed.isEmpty ? 'https://outlook.office.com/people' : trimmed;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kPortalUrl, portalUrl);
@@ -574,7 +568,8 @@ class ContactController extends ChangeNotifier {
         !session.googleDemoMode) {
       try {
         final token =
-            await _auth.getValidGoogleAccessToken() ?? session.googleAccessToken;
+            await _auth.getValidGoogleAccessToken() ??
+            session.googleAccessToken;
         if (token != null && token.isNotEmpty) {
           final resourceName = original.id.replaceFirst('google_personal_', '');
           String? company;
@@ -585,6 +580,15 @@ class ContactController extends ChangeNotifier {
             dept = parts.sublist(1).join(' · ').trim();
           }
           await _auth.updateGoogleContactFull(
+            changedFields: {
+              if (original.displayName != name) 'names',
+              if (!listEquals(original.phones, phones)) 'phoneNumbers',
+              if (!listEquals(original.emails, emails)) 'emailAddresses',
+              if ((original.department ?? '') != department ||
+                  (original.jobTitle ?? '') != jobTitle)
+                'organizations',
+              if ((original.notes ?? '') != notes) 'biographies',
+            },
             accessToken: token,
             resourceName: resourceName,
             displayName: name,
@@ -659,9 +663,7 @@ class ContactController extends ChangeNotifier {
       updatedAt: DateTime.now(),
     )..prepareForList();
     final updated = List<AppContact>.from(_allContacts)..add(contact);
-    updated.sort(
-      (a, b) => a.normalizedName.compareTo(b.normalizedName),
-    );
+    updated.sort((a, b) => a.normalizedName.compareTo(b.normalizedName));
     _setContacts(updated);
     if (!_disposed) notifyListeners();
     return true;
@@ -947,13 +949,14 @@ class ContactController extends ChangeNotifier {
     if (!silent) statusMessage = null;
     notifyListeners();
     try {
-      final result = await _repo.syncAll(
-        session,
-        byFirstName: sortByFirstName,
-      );
+      final requestedSort = sortByFirstName;
+      final result = await _repo.syncAll(session, byFirstName: requestedSort);
       if (_disposed) return;
       if (!sameContactList(_allContacts, result.contacts)) {
-        _setContacts(result.contacts, alreadySorted: true);
+        _setContacts(
+          result.contacts,
+          alreadySorted: requestedSort == sortByFirstName,
+        );
       }
       final failed = result.failedSources;
       syncWarning = failed.isEmpty
@@ -1268,9 +1271,7 @@ class ContactController extends ChangeNotifier {
       );
       createdLocal.add(
         c.copyWith(
-          id: resourceName.isNotEmpty
-              ? 'google_personal_$resourceName'
-              : c.id,
+          id: resourceName.isNotEmpty ? 'google_personal_$resourceName' : c.id,
           sources: const [ContactSource.googlePersonal],
         ),
       );
@@ -1314,9 +1315,7 @@ class ContactController extends ChangeNotifier {
           notes: m.notes,
         );
         updatedById[item.existing.id] = m.copyWith(
-          id: resourceName.isNotEmpty
-              ? 'google_personal_$resourceName'
-              : m.id,
+          id: resourceName.isNotEmpty ? 'google_personal_$resourceName' : m.id,
           sources: {...m.sources, ContactSource.googlePersonal}.toList(),
         );
       }
@@ -1339,11 +1338,15 @@ class ContactController extends ChangeNotifier {
     return (created: created, updated: updated);
   }
 
-  PhoneNormalizePreview previewPhoneNormalization(PhoneNormalizeOptions options) {
+  PhoneNormalizePreview previewPhoneNormalization(
+    PhoneNormalizeOptions options,
+  ) {
     return PhoneNormalizer.preview(_allContacts, options);
   }
 
-  Future<({int localUpdated, int googleSynced, int deviceSynced, int googleFailed})>
+  Future<
+    ({int localUpdated, int googleSynced, int deviceSynced, int googleFailed})
+  >
   applyPhoneNormalization({
     required PhoneNormalizeOptions options,
     bool syncToGoogle = true,
@@ -1351,7 +1354,12 @@ class ContactController extends ChangeNotifier {
   }) async {
     final preview = PhoneNormalizer.preview(_allContacts, options);
     if (preview.isEmpty) {
-      return (localUpdated: 0, googleSynced: 0, deviceSynced: 0, googleFailed: 0);
+      return (
+        localUpdated: 0,
+        googleSynced: 0,
+        deviceSynced: 0,
+        googleFailed: 0,
+      );
     }
 
     final updatedById = <String, AppContact>{};
@@ -1411,9 +1419,7 @@ class ContactController extends ChangeNotifier {
     }
 
     if (updatedById.isNotEmpty) {
-      final next = [
-        for (final c in _allContacts) updatedById[c.id] ?? c,
-      ];
+      final next = [for (final c in _allContacts) updatedById[c.id] ?? c];
       _setContacts(next, alreadySorted: true);
       notifyListeners();
       try {

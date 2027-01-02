@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/auth/oauth_service.dart';
+import '../../core/cache/sync_cursor_store.dart';
 import '../../domain/models/contact_model.dart';
 import '../datasources/custom_domain_ds.dart';
 import '../datasources/demo_contacts_ds.dart';
@@ -42,6 +43,17 @@ class ContactRepository {
   final FileImportDataSource _fileImportDs;
 
   Future<List<AppContact>> getCachedContacts() => _db.getAllContacts();
+
+  /// Never flash a previous account's contacts. On a normal relaunch there
+  /// is no need to decode all source snapshots or read merged rows twice.
+  Future<List<AppContact>> startupContacts(DomainSession session) async {
+    final keys = await _db.snapshotKeys();
+    if (keys.isEmpty ||
+        !_sourceKeys(session).values.toSet().containsAll(keys)) {
+      return pruneInactive(session);
+    }
+    return getCachedContacts();
+  }
 
   Future<int> importContactsFromFile() => _fileImportDs.pickAndImportFile();
 
@@ -137,10 +149,9 @@ class ContactRepository {
     final List<AppContact> merged;
     if (snapshots == null) {
       final current = await _db.getAllContacts();
-      merged = await _mergeAsync(
-        {'legacy': [...current, contact]},
-        byFirstName: byFirstName,
-      );
+      merged = await _mergeAsync({
+        'legacy': [...current, contact],
+      }, byFirstName: byFirstName);
     } else {
       (snapshots[key] ??= []).add(contact);
       merged = await _mergeAsync(snapshots, byFirstName: byFirstName);
@@ -197,11 +208,18 @@ class ContactRepository {
         },
     };
     final failed = <String>[];
+    final batches = <String, CursorBatch>{};
     final next = <String, List<AppContact>>{};
     final fetched = await Future.wait(
       inputs.entries.map((entry) async {
         try {
-          return (entry.key, await entry.value());
+          if (entry.key != 'google' && entry.key != 'microsoft') {
+            return (entry.key, await entry.value());
+          }
+          final batch = CursorBatch();
+          final rows = await batch.collect(entry.value);
+          batches[entry.key] = batch;
+          return (entry.key, rows);
         } catch (_) {
           return (entry.key, null);
         }
@@ -224,6 +242,9 @@ class ContactRepository {
     }
     final contacts = await _mergeAsync(next, byFirstName: byFirstName);
     await _db.replaceAllContacts(contacts, snapshots: next);
+    for (final batch in batches.values) {
+      await batch.commit();
+    }
     return ContactSyncResult(contacts, failed);
   }
 

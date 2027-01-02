@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -12,6 +13,36 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_oauth_defaults.dart';
 import '../network/resilient_http.dart';
+
+class DesktopAuthFailure implements Exception {
+  final String message;
+  const DesktopAuthFailure(this.message);
+  @override
+  String toString() => message;
+}
+
+String desktopAuthMessage(Object error) {
+  if (error is DesktopAuthFailure) return error.message;
+  if (error is TimeoutException)
+    return 'Hết thời gian chờ trình duyệt. Hãy đăng nhập lại.';
+  if (error is SocketException)
+    return 'Không mở được kết nối cục bộ để nhận mã xác thực.';
+  if (error is DioException) {
+    if (error.response == null)
+      return 'Không kết nối được dịch vụ. Kiểm tra mạng rồi thử lại.';
+    final data = error.response?.data;
+    final reason = data is Map ? data['error'] : null;
+    if (reason == 'invalid_client' || reason == 'unauthorized_client') {
+      return 'Ứng dụng chưa được chấp nhận. Kiểm tra Client ID, loại ứng dụng Desktop và cấu hình nhà cung cấp.';
+    }
+    if (error.response?.statusCode == 403)
+      return 'Chưa được cấp quyền truy cập. Kiểm tra quyền tài khoản hoặc liên hệ quản trị viên.';
+    if (error.requestOptions.uri.path.endsWith('/token'))
+      return 'Không đổi được mã xác thực. Đăng nhập lại và kiểm tra cấu hình ứng dụng Windows.';
+    return 'Không đọc được hồ sơ tài khoản. Hãy kiểm tra quyền truy cập.';
+  }
+  return 'Không hoàn tất được thao tác. Kiểm tra tài khoản và cấu hình rồi thử lại.';
+}
 
 /// Thrown when no OAuth Client ID is embedded for a cloud provider, so the
 /// caller can fall back to the system-account (device sync) path.
@@ -89,7 +120,10 @@ class OAuthConfig {
 /// refresh tokens securely so users only complete 2FA once.
 class OAuthService {
   OAuthService._({Dio? dio}) : _dio = dio ?? ResilientHttp.createDio();
-  OAuthService.forTesting(Dio dio) : _dio = dio;
+  OAuthService.forTesting(Dio dio, {Future<bool> Function(Uri)? openBrowser})
+    : _dio = dio,
+      _openBrowser = openBrowser;
+  Future<bool> Function(Uri)? _openBrowser;
   static final OAuthService instance = OAuthService._();
 
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
@@ -336,15 +370,12 @@ class OAuthService {
       'https://www.googleapis.com/oauth2/v3/userinfo',
       options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
     );
-    final email = (userInfoResp.data['email'] as String?) ?? 'Google Workspace';
-
-    await prefs.setString(_kGoogleEmail, email);
-    await prefs.setBool(_kGoogleDemo, false);
-    await _writeSecret(_kGoogleToken, value: accessToken);
-    if (refreshToken != null && refreshToken.isNotEmpty) {
-      await _writeSecret(_kGoogleRefresh, value: refreshToken);
-    }
-    return loadSession();
+    return _saveVerifiedSession(
+      true,
+      userInfoResp.data['email'] as String?,
+      accessToken,
+      refreshToken,
+    );
   }
 
   /// Refreshes Google access token silently using Native GoogleSignIn on Android
@@ -358,10 +389,7 @@ class OAuthService {
         final auth = await GoogleSignIn.instance.authorizationClient
             .authorizationForScopes(googleScopes);
         if (auth != null && auth.accessToken.isNotEmpty) {
-          await _writeSecret(
-            _kGoogleToken,
-            value: auth.accessToken,
-          );
+          await _writeSecret(_kGoogleToken, value: auth.accessToken);
           return auth.accessToken;
         }
       } catch (_) {}
@@ -446,16 +474,64 @@ class OAuthService {
     );
     final email =
         (meResp.data['mail'] as String?) ??
-        (meResp.data['userPrincipalName'] as String?) ??
-        (effectiveHint.isNotEmpty ? effectiveHint : 'Microsoft 365');
+        (meResp.data['userPrincipalName'] as String?);
+    return _saveVerifiedSession(false, email, accessToken, refreshToken);
+  }
 
-    await prefs.setString(_kMsEmail, email);
-    await prefs.setBool(_kMsDemo, false);
-    await _writeSecret(_kMsToken, value: accessToken);
-    if (refreshToken != null && refreshToken.isNotEmpty) {
-      await _writeSecret(_kMsRefresh, value: refreshToken);
+  Future<DomainSession> _saveVerifiedSession(
+    bool google,
+    String? address,
+    String access,
+    String? refresh,
+  ) async {
+    final email = address?.trim() ?? '';
+    if (email.isEmpty) {
+      throw const DesktopAuthFailure(
+        'Chưa nhận được địa chỉ tài khoản từ nhà cung cấp.',
+      );
     }
-    return loadSession();
+    final prefs = await SharedPreferences.getInstance();
+    final emailKey = google ? _kGoogleEmail : _kMsEmail;
+    final tokenKey = google ? _kGoogleToken : _kMsToken;
+    final refreshKey = google ? _kGoogleRefresh : _kMsRefresh;
+    final demoKey = google ? _kGoogleDemo : _kMsDemo;
+    final oldEmail = prefs.getString(emailKey);
+    final oldToken = await _readSecret(tokenKey);
+    final oldRefresh = await _readSecret(refreshKey);
+    final oldDemo = prefs.getBool(demoKey) ?? false;
+    Future<void> store(String key, String? value) =>
+        value == null ? _deleteSecret(key) : _writeSecret(key, value: value);
+    final nextRefresh = refresh != null && refresh.isNotEmpty
+        ? refresh
+        : (oldEmail == email && !oldDemo ? oldRefresh : null);
+    try {
+      await store(tokenKey, access);
+      await store(refreshKey, nextRefresh);
+      if (await _readSecret(tokenKey) != access ||
+          await _readSecret(refreshKey) != nextRefresh ||
+          !await prefs.setBool(demoKey, false) ||
+          !await prefs.setString(emailKey, email)) {
+        throw StateError('session');
+      }
+      final result = await loadSession();
+      if ((google ? result.googleAccessToken : result.microsoftAccessToken) !=
+          access) {
+        throw StateError('session');
+      }
+      return result;
+    } catch (_) {
+      await store(tokenKey, oldToken);
+      await store(refreshKey, oldRefresh);
+      await prefs.setBool(demoKey, oldDemo);
+      if (oldEmail == null) {
+        await prefs.remove(emailKey);
+      } else {
+        await prefs.setString(emailKey, oldEmail);
+      }
+      throw const DesktopAuthFailure(
+        'Không lưu được phiên đăng nhập. Kiểm tra quyền lưu dữ liệu trên máy.',
+      );
+    }
   }
 
   /// Refreshes Microsoft access token silently using stored refresh_token.
@@ -768,6 +844,7 @@ class OAuthService {
   /// fields (such as structured addresses, birthdays, labels, custom fields,
   /// or existing organizations/biographies when omitted).
   Future<void> updateGoogleContactFull({
+    Set<String>? changedFields,
     required String accessToken,
     required String resourceName,
     required String displayName,
@@ -804,7 +881,8 @@ class OAuthService {
           (item['key'] as String).trim(),
     };
 
-    final existingLocation = existingOrgs.isNotEmpty && existingOrgs.first is Map
+    final existingLocation =
+        existingOrgs.isNotEmpty && existingOrgs.first is Map
         ? ((existingOrgs.first as Map)['location'] as String?)?.trim()
         : null;
 
@@ -868,6 +946,13 @@ class OAuthService {
       }
     }
 
+    if (changedFields != null) {
+      updateFields.removeWhere((field) => !changedFields.contains(field));
+      payload.removeWhere(
+        (key, _) => key != 'etag' && !updateFields.contains(key),
+      );
+    }
+    if (updateFields.isEmpty) return;
     await ResilientHttp.withRetry(
       () => _dio.patch(
         'https://people.googleapis.com/v1/$resourceName:updateContact',
@@ -976,6 +1061,8 @@ class OAuthService {
         ? 'http://localhost:${server.port}'
         : 'http://127.0.0.1:${server.port}/callback';
 
+    final authPath = useLocalhostHost ? '/' : '/callback';
+    final state = _generateCodeVerifier();
     final verifier = _generateCodeVerifier();
     final challenge = base64UrlEncode(
       sha256.convert(utf8.encode(verifier)).bytes,
@@ -990,6 +1077,7 @@ class OAuthService {
       'code_challenge_method': 'S256',
       'prompt': 'select_account',
       ...extraAuthParams,
+      'state': state,
     };
     if (loginHint != null && loginHint.trim().isNotEmpty) {
       params['login_hint'] = loginHint.trim();
@@ -1003,53 +1091,47 @@ class OAuthService {
         ? LaunchMode.inAppBrowserView
         : LaunchMode.externalApplication;
 
-    if (!await launchUrl(authUri, mode: launchMode)) {
-      await server.close(force: true);
-      throw Exception('Không thể mở trình duyệt đăng nhập.');
-    }
-
     try {
-      HttpRequest? callbackReq;
-      await for (final req in server.timeout(const Duration(minutes: 5))) {
-        final q = req.uri.queryParameters;
-        if (q.containsKey('code') || q.containsKey('error')) {
-          callbackReq = req;
-          break;
-        }
-        req.response.statusCode = HttpStatus.noContent;
-        await req.response.close();
+      if (!await (_openBrowser?.call(authUri) ??
+          launchUrl(authUri, mode: launchMode))) {
+        throw const DesktopAuthFailure('Không mở được trình duyệt mặc định.');
       }
-      if (callbackReq == null) {
-        throw Exception('Hết thời gian chờ đăng nhập.');
-      }
-
-      final code = callbackReq.uri.queryParameters['code'];
-      final error = callbackReq.uri.queryParameters['error'];
-      final errorDesc = callbackReq.uri.queryParameters['error_description'];
-
+      final callbackReq = await server
+          .firstWhere((req) {
+            final q = req.uri.queryParameters;
+            if (req.method == 'GET' &&
+                req.uri.path == authPath &&
+                q['state'] == state &&
+                (q.containsKey('code') || q.containsKey('error'))) {
+              return true;
+            }
+            req.response.statusCode = HttpStatus.noContent;
+            req.response.close();
+            return false;
+          })
+          .timeout(const Duration(minutes: 5));
+      final query = callbackReq.uri.queryParameters;
+      final code = query['code'];
+      final denied = query.containsKey('error') || code == null || code.isEmpty;
+      final message = denied
+          ? 'Chưa được cấp quyền. Quay lại AppContact để thử lại.'
+          : 'Đã nhận mã xác thực. Quay lại AppContact để xem kết quả kết nối.';
       callbackReq.response
-        ..statusCode = 200
         ..headers.contentType = ContentType.html
+        ..headers.set('Cache-Control', 'no-store')
         ..write(
-          '<!DOCTYPE html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-          '<body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px 20px;background:#F2F2F7;color:#1C1C1E;">'
-          '<div style="max-width:420px;margin:auto;background:#fff;padding:28px;border-radius:18px;">'
-          '<h2 style="margin-top:0;color:${error == null ? "#34C759" : "#FF3B30"}">'
-          '${error == null ? "Đăng nhập AppContact thành công!" : "Đăng nhập chưa hoàn tất"}</h2>'
-          '<p style="color:#6C6C70;font-size:14px;">'
-          '${error == null ? "Đang tự động quay lại AppContact và tải danh bạ..." : (errorDesc ?? error)}'
-          '</p></div></body></html>',
+          '<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AppContact</title><body style="font:18px system-ui;text-align:center;padding:10vh 8%;background:#f2f2f7"><h2>AppContact</h2><p>$message</p></body></html>',
         );
       await callbackReq.response.close();
-
       if (isMobile) {
         try {
           await closeInAppWebView();
         } catch (_) {}
       }
-
-      if (error != null || code == null) {
-        throw Exception(errorDesc ?? error ?? 'Không nhận được mã xác thực');
+      if (denied) {
+        throw const DesktopAuthFailure(
+          'Đăng nhập bị hủy hoặc chưa được cấp quyền. Với tài khoản cơ quan, hãy kiểm tra quyền với quản trị viên.',
+        );
       }
 
       final tokenBody = <String, dynamic>{
@@ -1068,7 +1150,15 @@ class OAuthService {
         data: tokenBody,
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
-      return Map<String, dynamic>.from(tokenResponse.data as Map);
+      final data = tokenResponse.data;
+      if (data is! Map ||
+          data['access_token'] is! String ||
+          (data['access_token'] as String).isEmpty) {
+        throw const DesktopAuthFailure(
+          'Nhà cung cấp chưa trả về phiên đăng nhập hợp lệ.',
+        );
+      }
+      return Map<String, dynamic>.from(data);
     } finally {
       await server.close(force: true);
     }

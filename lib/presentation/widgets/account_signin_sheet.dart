@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,10 +12,18 @@ import 'phone_normalizer_sheet.dart';
 import 'update_dialog.dart';
 import 'upload_sync_sheet.dart';
 
+part 'windows_settings.dart';
+
 Future<void> showAccountSignInSheet(
   BuildContext context,
   ContactController controller,
 ) {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => _AccountSignInSheet(controller: controller),
+    );
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -32,6 +41,11 @@ class _AccountSignInSheet extends StatefulWidget {
 }
 
 class _AccountSignInSheetState extends State<_AccountSignInSheet> {
+  int _tab = 0;
+  int _provider = 0;
+  String? _notice;
+  bool _help = false;
+  void _redraw(VoidCallback update) => setState(update);
   bool _showDevSettings = false;
   bool _autoCheckUpdate = true;
   bool _checkingUpdate = false;
@@ -248,6 +262,9 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
       listenable: widget.controller,
       builder: (context, _) {
         final session = widget.controller.session;
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+          return _windowsSettings(p);
+        }
         return Container(
           constraints: const BoxConstraints(maxWidth: 520),
           margin: EdgeInsets.only(

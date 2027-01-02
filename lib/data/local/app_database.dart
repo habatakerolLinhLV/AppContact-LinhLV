@@ -106,6 +106,17 @@ class AppDatabase {
 
   static const int _snapshotChunkSize = 400;
 
+  /// Read only the account identifiers, not the JSON payloads.
+  Future<Set<String>> snapshotKeys() async {
+    final db = await database;
+    final rows = await db.query(
+      'contact_source_snapshot_chunks',
+      distinct: true,
+      columns: ['source_key'],
+    );
+    return rows.map((row) => row['source_key'] as String).toSet();
+  }
+
   // No row means a pre-upgrade cache still lacks unmerged source records.
   Future<Map<String, List<AppContact>>?> readSourceSnapshots() async {
     final db = await database;

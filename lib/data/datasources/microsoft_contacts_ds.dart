@@ -32,7 +32,7 @@ class MicrosoftContactsDataSource {
     List<AppContact>? prevUsers;
     List<AppContact>? prevPeople;
     List<AppContact>? prevContacts;
-    if (previousContacts != null && previousContacts.isNotEmpty) {
+    if (previousContacts != null) {
       prevUsers = [];
       prevPeople = [];
       prevContacts = [];
@@ -71,7 +71,7 @@ class MicrosoftContactsDataSource {
     String? accountEmail,
     List<AppContact>? previousContacts,
   }) async {
-    final hasBaseline = previousContacts != null && previousContacts.isNotEmpty;
+    final hasBaseline = previousContacts != null;
     final savedDelta = hasBaseline
         ? await _cursors.read('ms', 'users', accountEmail)
         : null;
@@ -105,9 +105,13 @@ class MicrosoftContactsDataSource {
     } on DioException catch (e) {
       final code = e.response?.statusCode;
       if (code == 400 || code == 404 || code == 501) {
+        await _cursors.write('ms','users',accountEmail,null);
         return _fetchDirectoryUsersFullFallback(accessToken);
       }
-      if (code == 403) return [];
+      if (code == 403) {
+        await _cursors.write('ms','users',accountEmail,null);
+        return [];
+      }
       rethrow;
     }
   }
@@ -168,9 +172,7 @@ class MicrosoftContactsDataSource {
       if (dl != null && dl.isNotEmpty) deltaLink = dl;
     }
 
-    if (deltaLink != null) {
-      await _cursors.write('ms', 'users', accountEmail, deltaLink);
-    }
+    await _cursors.write('ms', 'users', accountEmail, deltaLink);
     return byId.values.toList();
   }
 
@@ -292,7 +294,7 @@ class MicrosoftContactsDataSource {
     String? accountEmail,
     List<AppContact>? previousContacts,
   }) async {
-    final hasBaseline = previousContacts != null && previousContacts.isNotEmpty;
+    final hasBaseline = previousContacts != null;
     final savedDelta = hasBaseline
         ? await _cursors.read('ms', 'contacts', accountEmail)
         : null;
@@ -326,6 +328,7 @@ class MicrosoftContactsDataSource {
     } on DioException catch (e) {
       final code = e.response?.statusCode;
       if (code == 400 || code == 404 || code == 501) {
+        await _cursors.write('ms','contacts',accountEmail,null);
         return _fetchPersonalContactsFullFallback(accessToken);
       }
       rethrow;
@@ -395,9 +398,7 @@ class MicrosoftContactsDataSource {
       if (dl != null && dl.isNotEmpty) deltaLink = dl;
     }
 
-    if (deltaLink != null) {
-      await _cursors.write('ms', 'contacts', accountEmail, deltaLink);
-    }
+    await _cursors.write('ms', 'contacts', accountEmail, deltaLink);
     return byId.values.toList();
   }
 
