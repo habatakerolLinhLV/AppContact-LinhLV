@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/oauth_service.dart';
+import '../../core/cache/avatar_cache_service.dart';
+import '../../core/cache/sync_cursor_store.dart';
 import '../../core/utils/phone_normalizer.dart';
 import '../../data/datasources/android_accounts_ds.dart';
 import '../../data/datasources/file_import_ds.dart';
@@ -90,6 +93,7 @@ class ContactController extends ChangeNotifier {
   static const _kRecentContactIds = 'app_recent_contact_ids';
   static const _kLastSaveAccount = 'app_last_save_account_key';
   static const _kPortalUrl = 'app_corporate_portal_url';
+  static const _kSortByFirstName = 'app_sort_by_first_name';
 
   // Exact heights for O(1) A-Z jump, growing with the system text size.
   // Text in these widgets uses `height: textLineHeight`.
@@ -117,6 +121,7 @@ class ContactController extends ChangeNotifier {
   String swipeRightAction = 'call';
   String swipeLeftAction = 'favorite';
   bool hideUnnamedContacts = false;
+  bool sortByFirstName = true;
   List<String> recentSearchQueries = [];
   List<String> recentContactIds = [];
   String? lastSaveAccountKey;
@@ -141,6 +146,7 @@ class ContactController extends ChangeNotifier {
   FlatContactView? _cachedDomainView;
 
   bool isLoading = false;
+  bool isBackgroundSyncing = false;
   bool _resyncQueued = false;
   Future<void> _workTail = Future<void>.value();
   Future<void>? _scheduledSync;
@@ -183,7 +189,16 @@ class ContactController extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
 
-    final prefs = await SharedPreferences.getInstance();
+    unawaited(AvatarCacheService.instance.ensureInitialized());
+
+    // Load preferences, session, OAuth config, and SQLite cached contacts in parallel
+    // so existing contacts appear on screen immediately on the very first frame!
+    final prefsFuture = SharedPreferences.getInstance();
+    final sessionFuture = _auth.loadSession();
+    final configFuture = _auth.loadConfig();
+    final cachedFuture = _repo.getCachedContacts();
+
+    final prefs = await prefsFuture;
     final savedTheme = prefs.getString(_kThemeMode);
     if (savedTheme == 'light') {
       themeMode = ThemeMode.light;
@@ -194,25 +209,47 @@ class ContactController extends ChangeNotifier {
     }
 
     _favoriteIds = (prefs.getStringList(_kFavoriteIds) ?? []).toSet();
-    fontScaleListenable.value = (prefs.getDouble(_kFontScale) ?? 1.0).clamp(0.85, 1.4);
+    fontScaleListenable.value = (prefs.getDouble(_kFontScale) ?? 1.0).clamp(
+      0.85,
+      1.4,
+    );
     final savedSim = prefs.getInt(_kDefaultSim);
     defaultSimIndex = (savedSim != null && savedSim >= 0) ? savedSim : null;
     directCallEnabled = prefs.getBool(_kDirectCall) ?? true;
     swipeRightAction = prefs.getString(_kSwipeRight) ?? 'call';
     swipeLeftAction = prefs.getString(_kSwipeLeft) ?? 'favorite';
     hideUnnamedContacts = prefs.getBool(_kHideUnnamed) ?? false;
+    sortByFirstName = prefs.getBool(_kSortByFirstName) ?? true;
     recentSearchQueries = prefs.getStringList(_kRecentQueries) ?? [];
     recentContactIds = prefs.getStringList(_kRecentContactIds) ?? [];
     lastSaveAccountKey = prefs.getString(_kLastSaveAccount);
-    portalUrl = prefs.getString(_kPortalUrl) ?? 'https://outlook.office.com/people';
+    portalUrl =
+        prefs.getString(_kPortalUrl) ?? 'https://outlook.office.com/people';
 
-    session = await _auth.loadSession();
-    oauthConfig = await _auth.loadConfig();
-
-    final cached = await _repo.pruneInactive(session);
+    session = await sessionFuture;
+    oauthConfig = await configFuture;
+    final initialCached = await cachedFuture;
     if (_disposed) return;
-    _setContacts(cached);
-    notifyListeners();
+
+    if (initialCached.isNotEmpty) {
+      _setContacts(initialCached);
+      isLoading = false;
+      notifyListeners();
+    }
+
+    // Prune inactive source snapshots asynchronously after showing cached rows.
+    try {
+      final pruned = await _repo.pruneInactive(session);
+      if (_disposed) return;
+      final sortedPruned = ContactRepository.sortContacts(
+        pruned,
+        byFirstName: sortByFirstName,
+      );
+      if (!sameContactList(_allContacts, sortedPruned)) {
+        _setContacts(sortedPruned, alreadySorted: true);
+        notifyListeners();
+      }
+    } catch (_) {}
 
     // Auto-reload whenever Android finishes syncing an account's contacts.
     _bridge.setOnContactsChanged(() => syncNow(silent: true));
@@ -220,17 +257,58 @@ class ContactController extends ChangeNotifier {
     await syncNow(silent: true);
   }
 
+  /// Fast O(N) structural equality check so background syncs skip UI rebuilds
+  /// when the contact list did not change.
+  static bool sameContactList(List<AppContact> a, List<AppContact> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i];
+      final y = b[i];
+      if (x.id != y.id ||
+          x.displayName != y.displayName ||
+          x.subtitle != y.subtitle ||
+          x.photoUrl != y.photoUrl ||
+          x.officeLocation != y.officeLocation ||
+          x.notes != y.notes ||
+          x.phones.length != y.phones.length ||
+          x.emails.length != y.emails.length ||
+          x.sources.length != y.sources.length) {
+        return false;
+      }
+      for (var j = 0; j < x.phones.length; j++) {
+        if (x.phones[j] != y.phones[j]) return false;
+      }
+      for (var j = 0; j < x.emails.length; j++) {
+        if (x.emails[j] != y.emails[j]) return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> setSortByFirstName(bool value) async {
+    if (sortByFirstName == value) return;
+    HapticFeedback.selectionClick();
+    sortByFirstName = value;
+    _setContacts(_allContacts);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSortByFirstName, value);
+  }
+
   /// Directly replaces contacts (also useful for benchmarking & tests).
   void setContactsForTest(List<AppContact> contacts) {
-    for (final c in contacts) {
-      c.prepareForList();
-    }
     _setContacts(contacts);
     notifyListeners();
   }
 
-  void _setContacts(List<AppContact> contacts) {
-    _allContacts = contacts;
+  void _setContacts(List<AppContact> contacts, {bool alreadySorted = false}) {
+    _allContacts = alreadySorted
+        ? contacts
+        : ContactRepository.sortContacts(
+            contacts,
+            byFirstName: sortByFirstName,
+          );
     _favorites = null;
     final letters = <String>{};
     if (_allContacts.isNotEmpty &&
@@ -243,7 +321,7 @@ class ContactController extends ChangeNotifier {
     final dCounts = <String, int>{};
 
     for (final c in _allContacts) {
-      letters.add(c.groupLetter);
+      letters.add(c.groupLetterFor(byFirstName: sortByFirstName));
       for (final s in c.sources) {
         sCounts[s] = (sCounts[s] ?? 0) + 1;
       }
@@ -254,7 +332,7 @@ class ContactController extends ChangeNotifier {
       }
     }
 
-    _groupOrder = letters.toList()..sort();
+    _groupOrder = letters.toList()..sort(AppContact.compareGroupLetters);
     _cachedDepartments = deptSet.toList()..sort();
     _sourceCounts = sCounts;
     _deptCounts = dCounts;
@@ -288,7 +366,8 @@ class ContactController extends ChangeNotifier {
         continue;
       }
       filtered.add(c);
-      (grouped[c.groupLetter] ??= <AppContact>[]).add(c);
+      final letter = c.groupLetterFor(byFirstName: sortByFirstName);
+      (grouped[letter] ??= <AppContact>[]).add(c);
     }
 
     if (filtered.isEmpty) return FlatContactView.empty;
@@ -514,8 +593,9 @@ class ContactController extends ChangeNotifier {
             company: company,
             department: dept,
             jobTitle: jobTitle.isEmpty ? null : jobTitle,
-            address: original.officeLocation,
-            notes: notes.isEmpty ? null : notes,
+            address: null,
+            notes: notes,
+            clearEmptyFields: true,
           );
           syncedAccount = session.googleEmail ?? 'Google Contacts';
         }
@@ -858,13 +938,23 @@ class ContactController extends ChangeNotifier {
 
   Future<void> _performSync({required bool silent}) async {
     if (_disposed) return;
-    isLoading = true;
+    final backgroundOnly = silent && _allContacts.isNotEmpty;
+    if (backgroundOnly) {
+      isBackgroundSyncing = true;
+    } else {
+      isLoading = true;
+    }
     if (!silent) statusMessage = null;
     notifyListeners();
     try {
-      final result = await _repo.syncAll(session);
+      final result = await _repo.syncAll(
+        session,
+        byFirstName: sortByFirstName,
+      );
       if (_disposed) return;
-      _setContacts(result.contacts);
+      if (!sameContactList(_allContacts, result.contacts)) {
+        _setContacts(result.contacts, alreadySorted: true);
+      }
       final failed = result.failedSources;
       syncWarning = failed.isEmpty
           ? null
@@ -889,6 +979,7 @@ class ContactController extends ChangeNotifier {
         }
       }
       isLoading = false;
+      isBackgroundSyncing = false;
       if (!_disposed) notifyListeners();
     }
   }
@@ -1080,10 +1171,14 @@ class ContactController extends ChangeNotifier {
   }
 
   Future<void> signOutGoogle() async {
+    final oldEmail = session.googleEmail;
+    await SyncCursorStore.instance.clearAccount('google', oldEmail);
     await _applyAccountChange(_auth.signOutGoogle);
   }
 
   Future<void> signOutMicrosoft() async {
+    final oldEmail = session.microsoftEmail;
+    await SyncCursorStore.instance.clearAccount('ms', oldEmail);
     await _applyAccountChange(_auth.signOutMicrosoft);
   }
 
@@ -1231,11 +1326,11 @@ class ContactController extends ChangeNotifier {
     }
 
     if (createdLocal.isNotEmpty || updatedById.isNotEmpty) {
-      _allContacts = [
+      final combined = [
         ...createdLocal,
         for (final c in _allContacts) updatedById[c.id] ?? c,
       ];
-      _invalidateFilteredViews();
+      _setContacts(combined);
       notifyListeners();
       try {
         await AppDatabase.instance.replaceAllContacts(_allContacts);
@@ -1316,10 +1411,10 @@ class ContactController extends ChangeNotifier {
     }
 
     if (updatedById.isNotEmpty) {
-      _allContacts = [
+      final next = [
         for (final c in _allContacts) updatedById[c.id] ?? c,
       ];
-      _invalidateFilteredViews();
+      _setContacts(next, alreadySorted: true);
       notifyListeners();
       try {
         await AppDatabase.instance.replaceAllContacts(_allContacts);

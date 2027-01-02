@@ -107,12 +107,15 @@ class ContactRepository {
   }
 
   static Future<List<AppContact>> _mergeAsync(
-    Map<String, List<AppContact>> snapshots,
-  ) async {
+    Map<String, List<AppContact>> snapshots, {
+    bool byFirstName = true,
+  }) async {
     final raw = snapshots.values.expand((items) => items).toList();
     return kIsWeb
-        ? mergeAndSortContacts(raw)
-        : await Isolate.run(() => mergeAndSortContacts(raw));
+        ? mergeAndSortContacts(raw, byFirstName: byFirstName)
+        : await Isolate.run(
+            () => mergeAndSortContacts(raw, byFirstName: byFirstName),
+          );
   }
 
   static String _sourceLabel(String source) => switch (source) {
@@ -126,19 +129,21 @@ class ContactRepository {
   Future<List<AppContact>> rememberCreated(
     DomainSession session,
     String source,
-    AppContact contact,
-  ) async {
+    AppContact contact, {
+    bool byFirstName = true,
+  }) async {
     final snapshots = await _db.readSourceSnapshots();
     final key = _sourceKeys(session)[source]!;
     final List<AppContact> merged;
     if (snapshots == null) {
       final current = await _db.getAllContacts();
-      merged = await _mergeAsync({
-        'legacy': [...current, contact],
-      });
+      merged = await _mergeAsync(
+        {'legacy': [...current, contact]},
+        byFirstName: byFirstName,
+      );
     } else {
       (snapshots[key] ??= []).add(contact);
-      merged = await _mergeAsync(snapshots);
+      merged = await _mergeAsync(snapshots, byFirstName: byFirstName);
     }
     await _db.replaceAllContacts(
       merged,
@@ -148,7 +153,10 @@ class ContactRepository {
     return merged;
   }
 
-  Future<ContactSyncResult> syncAll(DomainSession session) async {
+  Future<ContactSyncResult> syncAll(
+    DomainSession session, {
+    bool byFirstName = true,
+  }) async {
     final keys = _sourceKeys(session);
     final old = await _db.readSourceSnapshots();
     final inputs = <String, Future<List<AppContact>> Function()>{
@@ -162,7 +170,11 @@ class ContactRepository {
           }
           final token = session.googleAccessToken;
           if (token == null) throw StateError('Google session unavailable');
-          return _fetchGoogleWithAutoRefresh(token);
+          return _fetchGoogleWithAutoRefresh(
+            token,
+            accountEmail: session.googleEmail,
+            previousContacts: old?[keys['google']!],
+          );
         },
       if (session.isMicrosoftSignedIn)
         'microsoft': () async {
@@ -171,7 +183,11 @@ class ContactRepository {
           }
           final token = session.microsoftAccessToken;
           if (token == null) throw StateError('Microsoft session unavailable');
-          return _fetchMicrosoftWithAutoRefresh(token);
+          return _fetchMicrosoftWithAutoRefresh(
+            token,
+            accountEmail: session.microsoftEmail,
+            previousContacts: old?[keys['microsoft']!],
+          );
         },
       if (session.isCustomDomainSignedIn)
         'custom': () async {
@@ -206,34 +222,58 @@ class ContactRepository {
     if (old == null && failed.isNotEmpty) {
       return ContactSyncResult(await _db.getAllContacts(), failed);
     }
-    final contacts = await _mergeAsync(next);
+    final contacts = await _mergeAsync(next, byFirstName: byFirstName);
     await _db.replaceAllContacts(contacts, snapshots: next);
     return ContactSyncResult(contacts, failed);
   }
 
-  Future<List<AppContact>> _fetchGoogleWithAutoRefresh(String token) async {
+  Future<List<AppContact>> _fetchGoogleWithAutoRefresh(
+    String token, {
+    String? accountEmail,
+    List<AppContact>? previousContacts,
+  }) async {
     try {
-      return await _googleDs.fetchAllGoogleContacts(token);
+      return await _googleDs.fetchAllGoogleContacts(
+        token,
+        accountEmail: accountEmail,
+        previousContacts: previousContacts,
+      );
     } on DioException catch (e) {
       if (e.response?.statusCode != 401) rethrow;
       final refreshed = await OAuthService.instance
           .refreshGoogleTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
-        return _googleDs.fetchAllGoogleContacts(refreshed);
+        return _googleDs.fetchAllGoogleContacts(
+          refreshed,
+          accountEmail: accountEmail,
+          previousContacts: previousContacts,
+        );
       }
       rethrow;
     }
   }
 
-  Future<List<AppContact>> _fetchMicrosoftWithAutoRefresh(String token) async {
+  Future<List<AppContact>> _fetchMicrosoftWithAutoRefresh(
+    String token, {
+    String? accountEmail,
+    List<AppContact>? previousContacts,
+  }) async {
     try {
-      return await _microsoftDs.fetchAllMicrosoftContacts(token);
+      return await _microsoftDs.fetchAllMicrosoftContacts(
+        token,
+        accountEmail: accountEmail,
+        previousContacts: previousContacts,
+      );
     } on DioException catch (e) {
       if (e.response?.statusCode != 401) rethrow;
       final refreshed = await OAuthService.instance
           .refreshMicrosoftTokenIfNeeded();
       if (refreshed != null && refreshed.isNotEmpty) {
-        return _microsoftDs.fetchAllMicrosoftContacts(refreshed);
+        return _microsoftDs.fetchAllMicrosoftContacts(
+          refreshed,
+          accountEmail: accountEmail,
+          previousContacts: previousContacts,
+        );
       }
       rethrow;
     }
@@ -263,8 +303,27 @@ class ContactRepository {
     }
   }
 
+  static List<AppContact> sortContacts(
+    Iterable<AppContact> items, {
+    bool byFirstName = true,
+  }) {
+    final sorted = List<AppContact>.from(items);
+    for (final c in sorted) {
+      c.prepareForList();
+    }
+    sorted.sort(
+      (a, b) => a
+          .sortKeyFor(byFirstName: byFirstName)
+          .compareTo(b.sortKeyFor(byFirstName: byFirstName)),
+    );
+    return sorted;
+  }
+
   /// Pure function executed inside a background Isolate.
-  static List<AppContact> mergeAndSortContacts(List<AppContact> allRaw) {
+  static List<AppContact> mergeAndSortContacts(
+    List<AppContact> allRaw, {
+    bool byFirstName = false,
+  }) {
     final copy = List<AppContact>.from(allRaw);
     copy.sort((a, b) {
       final aPrio = a.isDomainContact ? 0 : 1;
@@ -317,15 +376,7 @@ class ContactRepository {
       }
     }
 
-    final sorted = merged.toList();
-    final names = <String, String>{};
-    String key(AppContact c) => names[c.displayName] ??=
-        AppContact.removeVietnameseDiacritics(c.displayName);
-    sorted.sort((a, b) => key(a).compareTo(key(b)));
-    for (final c in sorted) {
-      c.prepareForList();
-    }
-    return sorted;
+    return sortContacts(merged, byFirstName: byFirstName);
   }
 
   /// Ignores case, spacing and word order. Diacritics are only ignored when one

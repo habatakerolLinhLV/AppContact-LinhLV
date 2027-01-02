@@ -1,11 +1,15 @@
 import 'package:dio/dio.dart';
 
+import '../../core/network/resilient_http.dart';
 import '../../domain/models/contact_model.dart';
 
 /// Fetches corporate directory contacts from any OIDC-protected REST API
 /// (e.g. internal LDAP/AD gateway, Okta, Keycloak, Zoho, or custom enterprise API).
 class CustomDomainDataSource {
-  final Dio _dio = Dio();
+  CustomDomainDataSource({Dio? dio})
+      : _dio = dio ?? ResilientHttp.createDio();
+
+  final Dio _dio;
 
   Future<List<AppContact>> fetchContacts({
     required String apiUrl,
@@ -13,9 +17,11 @@ class CustomDomainDataSource {
   }) async {
     if (apiUrl.trim().isEmpty) return [];
 
-    final response = await _dio.get(
-      apiUrl.trim(),
-      options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+    final response = await ResilientHttp.withRetry(
+      () => _dio.get(
+        apiUrl.trim(),
+        options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+      ),
     );
 
     final data = response.data;
@@ -41,7 +47,8 @@ class CustomDomainDataSource {
               m['email'] ??
               'Nhân sự')
           .toString();
-      final email = (m['email'] ?? m['mail'] ?? m['userPrincipalName'])?.toString();
+      final email =
+          (m['email'] ?? m['mail'] ?? m['userPrincipalName'])?.toString();
       final phones = [
         for (final k in ['mobilePhone', 'mobile', 'phoneNumber', 'phone'])
           ?m[k]?.toString(),

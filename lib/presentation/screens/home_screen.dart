@@ -451,31 +451,96 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: p.window,
                     border: Border(right: BorderSide(color: p.border)),
                   ),
-                  child: list.isEmpty
-                      ? _EmptyContactsView(
-                          hasDomain: (ctrl.session.hasAnyDomain || ctrl.isGoogleConnected || ctrl.isMicrosoftConnected),
-                          onSignIn: () => showAccountSignInSheet(context, ctrl),
-                        )
-                      : ListView.builder(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.all(8),
-                          itemExtent: ContactController.rowHeightFor(
-                            MediaQuery.textScalerOf(context),
-                          ),
-                          addAutomaticKeepAlives: false,
-                          cacheExtent: 900,
-                          itemCount: list.length,
-                          itemBuilder: (context, index) {
-                            final c = list[index];
-                            final active = selected?.id == c.id;
-                            return _DesktopContactRow(
-                              contact: c,
-                              selected: active,
-                              isFavorite: ctrl.isFavorite(c.id),
-                              onTap: () => ctrl.selectContact(c.id),
-                            );
-                          },
+                  child: Column(
+                    children: [
+                      if (ctrl.isBackgroundSyncing || ctrl.isLoading)
+                        LinearProgressIndicator(
+                          minHeight: 2,
+                          color: p.blue,
+                          backgroundColor: p.blueSoft,
                         ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${list.length} liên hệ',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.muted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: GestureDetector(
+                                onTap: () => ctrl.setSortByFirstName(
+                                  !ctrl.sortByFirstName,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.blueSoft,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    ctrl.sortByFirstName
+                                        ? 'Tên A–Z ⇄'
+                                        : 'Họ A–Z ⇄',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.blue,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: list.isEmpty
+                            ? _EmptyContactsView(
+                                hasDomain:
+                                    (ctrl.session.hasAnyDomain ||
+                                    ctrl.isGoogleConnected ||
+                                    ctrl.isMicrosoftConnected),
+                                onSignIn: () =>
+                                    showAccountSignInSheet(context, ctrl),
+                              )
+                            : ListView.builder(
+                                physics: const BouncingScrollPhysics(),
+                                padding: const EdgeInsets.all(8),
+                                itemExtent: ContactController.rowHeightFor(
+                                  MediaQuery.textScalerOf(context),
+                                ),
+                                addAutomaticKeepAlives: false,
+                                cacheExtent: 900,
+                                itemCount: list.length,
+                                itemBuilder: (context, index) {
+                                  final c = list[index];
+                                  final active = selected?.id == c.id;
+                                  return _DesktopContactRow(
+                                    contact: c,
+                                    selected: active,
+                                    isFavorite: ctrl.isFavorite(c.id),
+                                    onTap: () => ctrl.selectContact(c.id),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
 
                 // Column 3: Contact Detail Pane
@@ -661,6 +726,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
 
+                    if (ctrl.isBackgroundSyncing)
+                      SliverToBoxAdapter(
+                        child: LinearProgressIndicator(
+                          minHeight: 2,
+                          color: p.blue,
+                          backgroundColor: p.blueSoft,
+                        ),
+                      ),
+
                     CupertinoSliverRefreshControl(
                       onRefresh: () => ctrl.syncNow(),
                     ),
@@ -704,7 +778,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
 
-                    // Source filters
+                    // Source filters + 1-tap Tên / Họ toggle
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
@@ -713,10 +787,40 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
-                            itemCount: pills.length,
+                            itemCount: pills.length + 1,
                             separatorBuilder: (_, _) =>
                                 const SizedBox(width: 6),
                             itemBuilder: (context, idx) {
+                              if (idx == pills.length) {
+                                return GestureDetector(
+                                  onTap: () => ctrl.setSortByFirstName(
+                                    !ctrl.sortByFirstName,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.blueSoft,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: p.blue.withValues(alpha: 0.3),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      ctrl.sortByFirstName
+                                          ? 'Tên A–Z ⇄'
+                                          : 'Họ A–Z ⇄',
+                                      style: TextStyle(
+                                        color: p.blue,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
                               final src = pills[idx];
                               final active = ctrl.sourceFilter == src;
                               return GestureDetector(

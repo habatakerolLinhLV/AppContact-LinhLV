@@ -109,7 +109,30 @@ class AppContact {
   late final String initials = _computeInitials(displayName);
   late final Color avatarColor = _computeAvatarColor(displayName);
   late final LinearGradient avatarGradient = _computeGradient(avatarColor);
-  late final String groupLetter = _computeGroupLetter(displayName);
+  late final String familyGroupLetter = _computeGroupLetter(displayName);
+  late final String familySortKey =
+      '${familyGroupLetter == '#' ? '~' : familyGroupLetter}\x00$normalizedName';
+  late final ({String letter, String sortKey}) _givenMeta = _computeGivenMeta(
+    displayName,
+    normalizedName,
+  );
+  String get groupLetter => familyGroupLetter;
+  String get givenGroupLetter => _givenMeta.letter;
+  String get givenSortKey => _givenMeta.sortKey;
+
+  String groupLetterFor({required bool byFirstName}) =>
+      byFirstName ? givenGroupLetter : familyGroupLetter;
+
+  String sortKeyFor({required bool byFirstName}) =>
+      byFirstName ? givenSortKey : familySortKey;
+
+  static int compareGroupLetters(String a, String b) {
+    if (a == b) return 0;
+    if (a == '#') return 1;
+    if (b == '#') return -1;
+    return a.compareTo(b);
+  }
+
   late final String subtitle = _computeSubtitle(
     displayName,
     jobTitle,
@@ -187,7 +210,9 @@ class AppContact {
     normalizedWords;
     acronym;
     phoneDigits;
-    groupLetter;
+    familyGroupLetter;
+    familySortKey;
+    _givenMeta;
     subtitle;
   }
 
@@ -268,12 +293,45 @@ class AppContact {
     );
   }
 
+  static final RegExp _parenSuffixRe = RegExp(r'\([^)]*\)|\[[^\]]*\]');
+
   static String _computeGroupLetter(String name) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return '#';
     final first = removeVietnameseDiacritics(trimmed[0]).toUpperCase();
     final code = first.codeUnitAt(0);
     return (code >= 65 && code <= 90) ? first : '#';
+  }
+
+  /// Extracts the Vietnamese given name (Tên — last alphabetic token, ignoring
+  /// trailing numbers or parenthetical tags like "(IT)" or " - Phòng CNTT").
+  static ({String letter, String sortKey}) _computeGivenMeta(
+    String rawName,
+    String normalizedFull,
+  ) {
+    var cleaned = rawName.replaceAll(_parenSuffixRe, ' ').trim();
+    final dashIdx = cleaned.indexOf(' - ');
+    if (dashIdx > 0) {
+      final beforeDash = cleaned.substring(0, dashIdx).trim();
+      if (beforeDash.isNotEmpty) cleaned = beforeDash;
+    }
+    final norm = removeVietnameseDiacritics(cleaned).trim();
+    if (norm.isNotEmpty) {
+      final parts = norm.split(RegExp(r'\s+'));
+      for (var i = parts.length - 1; i >= 0; i--) {
+        final token = parts[i];
+        if (token.isEmpty) continue;
+        final c0 = token.codeUnitAt(0);
+        if (c0 >= 97 && c0 <= 122) {
+          final letter = String.fromCharCode(c0 - 32); // 'A'..'Z'
+          return (
+            letter: letter,
+            sortKey: '$letter\x00$token\x00$normalizedFull',
+          );
+        }
+      }
+    }
+    return (letter: '#', sortKey: '~\x00$normalizedFull');
   }
 
   static String _computeSubtitle(

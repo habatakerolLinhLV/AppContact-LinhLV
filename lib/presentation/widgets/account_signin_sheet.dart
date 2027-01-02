@@ -657,6 +657,74 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                   ),
                   const SizedBox(height: 10),
 
+                  // Vietnamese Sort Mode Toggle: Tên (Anh, Bình) vs Họ (Nguyễn)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.background,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Sắp xếp & chia chữ cái A–Z',
+                            style: TextStyle(color: p.text, fontSize: 13),
+                          ),
+                        ),
+                        CupertinoSlidingSegmentedControl<bool>(
+                          groupValue: widget.controller.sortByFirstName,
+                          backgroundColor: p.card,
+                          thumbColor: p.blueSoft,
+                          onValueChanged: (val) async {
+                            if (val == null) return;
+                            await widget.controller.setSortByFirstName(val);
+                            if (mounted) setState(() {});
+                          },
+                          children: {
+                            true: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                'Theo Tên',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.controller.sortByFirstName
+                                      ? p.blue
+                                      : p.text,
+                                ),
+                              ),
+                            ),
+                            false: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                'Theo Họ',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: !widget.controller.sortByFirstName
+                                      ? p.blue
+                                      : p.text,
+                                ),
+                              ),
+                            ),
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
                   // Compact 1-line Auto-Check Toggle
                   Container(
                     padding: const EdgeInsets.symmetric(

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app_contact/core/theme/apple_theme.dart';
+import 'package:app_contact/data/repositories/contact_repository.dart';
 import 'package:app_contact/domain/models/contact_model.dart';
 import 'package:app_contact/presentation/controllers/contact_controller.dart';
 import 'package:app_contact/presentation/screens/home_screen.dart';
@@ -65,12 +66,7 @@ List<AppContact> _generateVietnameseContacts(int count) {
     );
   });
 
-  final names = {
-    for (final c in list)
-      c.id: AppContact.removeVietnameseDiacritics(c.displayName),
-  };
-  list.sort((a, b) => names[a.id]!.compareTo(names[b.id]!));
-  return list;
+  return ContactRepository.sortContacts(list, byFirstName: true);
 }
 
 void main() {

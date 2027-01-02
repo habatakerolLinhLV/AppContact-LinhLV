@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../../core/cache/avatar_cache_service.dart';
 import '../../domain/models/contact_model.dart';
 
-/// Ultra-lightweight Apple gradient avatar: zero BoxShadow/Clip saveLayer overhead in lists.
+/// Ultra-lightweight Apple gradient avatar: zero BoxShadow/Clip saveLayer
+/// overhead in lists, with disk-backed offline avatar caching.
 class ContactAvatar extends StatelessWidget {
   const ContactAvatar({
     super.key,
@@ -42,13 +46,10 @@ class ContactAvatar extends StatelessWidget {
         height: size,
         child: hasPhoto
             ? ClipOval(
-                child: Image.network(
-                  photoUrl,
-                  width: size,
-                  height: size,
-                  fit: BoxFit.cover,
-                  cacheWidth: (size * 2).round(),
-                  errorBuilder: (_, _, _) => _buildInitials(),
+                child: _CachedPhotoImage(
+                  url: photoUrl,
+                  size: size,
+                  fallback: _buildInitials(),
                 ),
               )
             : _buildInitials(),
@@ -75,6 +76,79 @@ class ContactAvatar extends StatelessWidget {
           letterSpacing: -0.3,
         ),
       ),
+    );
+  }
+}
+
+class _CachedPhotoImage extends StatefulWidget {
+  const _CachedPhotoImage({
+    required this.url,
+    required this.size,
+    required this.fallback,
+  });
+
+  final String url;
+  final double size;
+  final Widget fallback;
+
+  @override
+  State<_CachedPhotoImage> createState() => _CachedPhotoImageState();
+}
+
+class _CachedPhotoImageState extends State<_CachedPhotoImage> {
+  File? _cachedFile;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedPhotoImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _cachedFile = null;
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final syncFile = AvatarCacheService.instance.getCachedFileSync(widget.url);
+    if (syncFile != null) {
+      _cachedFile = syncFile;
+      return;
+    }
+    AvatarCacheService.instance.fetchAndCache(widget.url).then((file) {
+      if (mounted && file != null) {
+        setState(() => _cachedFile = file);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cachePx = (widget.size * 2).round();
+    final file = _cachedFile;
+    if (file != null) {
+      return Image.file(
+        file,
+        width: widget.size,
+        height: widget.size,
+        fit: BoxFit.cover,
+        cacheWidth: cachePx,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => widget.fallback,
+      );
+    }
+    return Image.network(
+      widget.url,
+      width: widget.size,
+      height: widget.size,
+      fit: BoxFit.cover,
+      cacheWidth: cachePx,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => widget.fallback,
     );
   }
 }

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_oauth_defaults.dart';
+import '../network/resilient_http.dart';
 
 /// Thrown when no OAuth Client ID is embedded for a cloud provider, so the
 /// caller can fall back to the system-account (device sync) path.
@@ -87,11 +88,12 @@ class OAuthConfig {
 /// (Google Prompt, Microsoft Authenticator, Passkey, SMS OTP) and stores
 /// refresh tokens securely so users only complete 2FA once.
 class OAuthService {
-  OAuthService._();
+  OAuthService._({Dio? dio}) : _dio = dio ?? ResilientHttp.createDio();
+  OAuthService.forTesting(Dio dio) : _dio = dio;
   static final OAuthService instance = OAuthService._();
 
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
-  final Dio _dio = Dio();
+  final Dio _dio;
 
   static const _kGoogleEmail = 'google_email';
   static const _kGoogleToken = 'google_access_token';
@@ -666,6 +668,47 @@ class OAuthService {
     return response.data[google ? 'resourceName' : 'id'] as String;
   }
 
+  /// Strips synthesized metadata lines (`Biệt danh:`, `Ngày sinh:`, `Nhóm:`,
+  /// `Nhãn:`, `Mã NV:`, auto-sync boilerplate, and existing `userDefined` keys)
+  /// so writing `AppContact.notes` back to Google `biographies` never duplicates
+  /// structured fields or pollutes real user notes.
+  static String stripSynthesizedNoteMetadata(
+    String? rawNotes, {
+    Set<String> customKeys = const {},
+  }) {
+    if (rawNotes == null || rawNotes.trim().isEmpty) return '';
+    final normalizedKeys = {
+      'biệt danh',
+      'ngày sinh',
+      'sinh nhật',
+      'nhóm',
+      'nhãn',
+      'mã nv',
+      for (final k in customKeys)
+        if (k.trim().isNotEmpty) k.trim().toLowerCase(),
+    };
+    final kept = <String>[];
+    for (final line in rawNotes.split('\n')) {
+      final t = line.trim();
+      if (t.isEmpty) continue;
+      if (t.startsWith('Tự động đồng bộ từ ') ||
+          t.startsWith('Đồng bộ từ ') ||
+          t.startsWith('Đọc từ danh bạ ') ||
+          t.startsWith('Danh bạ toàn cơ quan ') ||
+          t.startsWith('Đồng nghiệp liên hệ ') ||
+          t.startsWith('Danh bạ Outlook ')) {
+        continue;
+      }
+      final colonIdx = t.indexOf(':');
+      if (colonIdx > 0) {
+        final key = t.substring(0, colonIdx).trim().toLowerCase();
+        if (normalizedKeys.contains(key)) continue;
+      }
+      kept.add(line);
+    }
+    return kept.join('\n').trim();
+  }
+
   /// Creates a full-field contact on Google Contacts via People API.
   Future<String> createGoogleContactFull({
     required String accessToken,
@@ -685,40 +728,45 @@ class OAuthService {
       if (jobTitle != null && jobTitle.trim().isNotEmpty)
         'title': jobTitle.trim(),
     };
-    final response = await _dio.post(
-      'https://people.googleapis.com/v1/people:createContact',
-      options: Options(
-        headers: {'Authorization': 'Bearer $accessToken'},
-        followRedirects: false,
+    final cleanBio = stripSynthesizedNoteMetadata(notes);
+    final response = await ResilientHttp.withRetry(
+      () => _dio.post(
+        'https://people.googleapis.com/v1/people:createContact',
+        options: Options(
+          headers: {'Authorization': 'Bearer $accessToken'},
+          followRedirects: false,
+        ),
+        data: {
+          'names': [
+            {'displayName': displayName, 'givenName': displayName},
+          ],
+          if (phones.isNotEmpty)
+            'phoneNumbers': [
+              for (var i = 0; i < phones.length; i++)
+                {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+            ],
+          if (emails.isNotEmpty)
+            'emailAddresses': [
+              for (final e in emails) {'value': e},
+            ],
+          if (orgMap.isNotEmpty) 'organizations': [orgMap],
+          if (address != null && address.trim().isNotEmpty)
+            'addresses': [
+              {'formattedValue': address.trim()},
+            ],
+          if (cleanBio.isNotEmpty)
+            'biographies': [
+              {'value': cleanBio, 'contentType': 'TEXT_PLAIN'},
+            ],
+        },
       ),
-      data: {
-        'names': [
-          {'displayName': displayName, 'givenName': displayName},
-        ],
-        if (phones.isNotEmpty)
-          'phoneNumbers': [
-            for (var i = 0; i < phones.length; i++)
-              {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
-          ],
-        if (emails.isNotEmpty)
-          'emailAddresses': [
-            for (final e in emails) {'value': e},
-          ],
-        if (orgMap.isNotEmpty) 'organizations': [orgMap],
-        if (address != null && address.trim().isNotEmpty)
-          'addresses': [
-            {'formattedValue': address.trim()},
-          ],
-        if (notes != null && notes.trim().isNotEmpty)
-          'biographies': [
-            {'value': notes.trim(), 'contentType': 'TEXT_PLAIN'},
-          ],
-      },
     );
     return (response.data['resourceName'] as String?) ?? '';
   }
 
-  /// Updates an existing Google Contact (fetching its latest etag first).
+  /// Safely updates an existing Google Contact without overwriting untouched
+  /// fields (such as structured addresses, birthdays, labels, custom fields,
+  /// or existing organizations/biographies when omitted).
   Future<void> updateGoogleContactFull({
     required String accessToken,
     required String resourceName,
@@ -730,14 +778,35 @@ class OAuthService {
     String? jobTitle,
     String? address,
     String? notes,
+    bool clearEmptyFields = false,
   }) async {
     final headers = {'Authorization': 'Bearer $accessToken'};
-    final metaResp = await _dio.get(
-      'https://people.googleapis.com/v1/$resourceName',
-      queryParameters: const {'personFields': 'metadata'},
-      options: Options(headers: headers, followRedirects: false),
+    final metaResp = await ResilientHttp.withRetry(
+      () => _dio.get(
+        'https://people.googleapis.com/v1/$resourceName',
+        queryParameters: const {
+          'personFields':
+              'metadata,organizations,addresses,biographies,userDefined',
+        },
+        options: Options(headers: headers, followRedirects: false),
+      ),
     );
-    final etag = metaResp.data['etag'] as String?;
+    final personData = (metaResp.data as Map?) ?? const {};
+    final etag = personData['etag'] as String?;
+    final existingOrgs = (personData['organizations'] as List?) ?? const [];
+    final existingBios = (personData['biographies'] as List?) ?? const [];
+    final existingUserDefined =
+        (personData['userDefined'] as List?) ?? const [];
+
+    final customKeys = <String>{
+      for (final item in existingUserDefined)
+        if (item is Map && item['key'] is String)
+          (item['key'] as String).trim(),
+    };
+
+    final existingLocation = existingOrgs.isNotEmpty && existingOrgs.first is Map
+        ? ((existingOrgs.first as Map)['location'] as String?)?.trim()
+        : null;
 
     final orgMap = <String, dynamic>{
       if (company != null && company.trim().isNotEmpty) 'name': company.trim(),
@@ -745,39 +814,67 @@ class OAuthService {
         'department': department.trim(),
       if (jobTitle != null && jobTitle.trim().isNotEmpty)
         'title': jobTitle.trim(),
+      if (existingLocation != null && existingLocation.isNotEmpty)
+        'location': existingLocation,
     };
 
-    await _dio.patch(
-      'https://people.googleapis.com/v1/$resourceName:updateContact',
-      queryParameters: const {
-        'updatePersonFields':
-            'names,phoneNumbers,emailAddresses,organizations,addresses,biographies',
-      },
-      options: Options(headers: headers, followRedirects: false),
-      data: {
-        if (etag != null) 'etag': etag,
-        'names': [
-          {'displayName': displayName, 'givenName': displayName},
-        ],
-        'phoneNumbers': [
-          for (var i = 0; i < phones.length; i++)
-            {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
-        ],
-        'emailAddresses': [
-          for (final e in emails) {'value': e},
-        ],
-        'organizations': orgMap.isNotEmpty ? [orgMap] : [],
-        'addresses': (address != null && address.trim().isNotEmpty)
-            ? [
-                {'formattedValue': address.trim()},
-              ]
-            : [],
-        'biographies': (notes != null && notes.trim().isNotEmpty)
-            ? [
-                {'value': notes.trim(), 'contentType': 'TEXT_PLAIN'},
-              ]
-            : [],
-      },
+    final updateFields = <String>['names', 'phoneNumbers', 'emailAddresses'];
+    final payload = <String, dynamic>{
+      if (etag != null) 'etag': etag,
+      'names': [
+        {'displayName': displayName, 'givenName': displayName},
+      ],
+      'phoneNumbers': [
+        for (var i = 0; i < phones.length; i++)
+          {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+      ],
+      'emailAddresses': [
+        for (final e in emails) {'value': e},
+      ],
+    };
+
+    final hasOrgValues =
+        (company != null && company.trim().isNotEmpty) ||
+        (department != null && department.trim().isNotEmpty) ||
+        (jobTitle != null && jobTitle.trim().isNotEmpty);
+    if (hasOrgValues) {
+      updateFields.add('organizations');
+      payload['organizations'] = [orgMap];
+    } else if (clearEmptyFields && existingOrgs.isNotEmpty) {
+      updateFields.add('organizations');
+      payload['organizations'] = const [];
+    }
+
+    if (address != null && address.trim().isNotEmpty) {
+      updateFields.add('addresses');
+      payload['addresses'] = [
+        {'formattedValue': address.trim()},
+      ];
+    }
+
+    if (notes != null) {
+      final cleanBio = stripSynthesizedNoteMetadata(
+        notes,
+        customKeys: customKeys,
+      );
+      if (cleanBio.isNotEmpty) {
+        updateFields.add('biographies');
+        payload['biographies'] = [
+          {'value': cleanBio, 'contentType': 'TEXT_PLAIN'},
+        ];
+      } else if (clearEmptyFields && existingBios.isNotEmpty) {
+        updateFields.add('biographies');
+        payload['biographies'] = const [];
+      }
+    }
+
+    await ResilientHttp.withRetry(
+      () => _dio.patch(
+        'https://people.googleapis.com/v1/$resourceName:updateContact',
+        queryParameters: {'updatePersonFields': updateFields.join(',')},
+        options: Options(headers: headers, followRedirects: false),
+        data: payload,
+      ),
     );
   }
 
@@ -789,24 +886,28 @@ class OAuthService {
     required List<String> phones,
   }) async {
     final headers = {'Authorization': 'Bearer $accessToken'};
-    final metaResp = await _dio.get(
-      'https://people.googleapis.com/v1/$resourceName',
-      queryParameters: const {'personFields': 'metadata'},
-      options: Options(headers: headers, followRedirects: false),
+    final metaResp = await ResilientHttp.withRetry(
+      () => _dio.get(
+        'https://people.googleapis.com/v1/$resourceName',
+        queryParameters: const {'personFields': 'metadata'},
+        options: Options(headers: headers, followRedirects: false),
+      ),
     );
     final etag = metaResp.data['etag'] as String?;
 
-    await _dio.patch(
-      'https://people.googleapis.com/v1/$resourceName:updateContact',
-      queryParameters: const {'updatePersonFields': 'phoneNumbers'},
-      options: Options(headers: headers, followRedirects: false),
-      data: {
-        if (etag != null) 'etag': etag,
-        'phoneNumbers': [
-          for (var i = 0; i < phones.length; i++)
-            {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
-        ],
-      },
+    await ResilientHttp.withRetry(
+      () => _dio.patch(
+        'https://people.googleapis.com/v1/$resourceName:updateContact',
+        queryParameters: const {'updatePersonFields': 'phoneNumbers'},
+        options: Options(headers: headers, followRedirects: false),
+        data: {
+          if (etag != null) 'etag': etag,
+          'phoneNumbers': [
+            for (var i = 0; i < phones.length; i++)
+              {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+          ],
+        },
+      ),
     );
   }
 

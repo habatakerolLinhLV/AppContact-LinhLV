@@ -25,7 +25,11 @@ class FakeGoogle extends GoogleContactsDataSource {
   bool fails = false;
 
   @override
-  Future<List<AppContact>> fetchAllGoogleContacts(String accessToken) async {
+  Future<List<AppContact>> fetchAllGoogleContacts(
+    String accessToken, {
+    String? accountEmail,
+    List<AppContact>? previousContacts,
+  }) async {
     if (fails) throw StateError('Synthetic failed page');
     return rows;
   }
