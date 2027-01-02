@@ -143,7 +143,7 @@ class OAuthService {
     final prefs = await SharedPreferences.getInstance();
     String googleSecret = '';
     try {
-      googleSecret = await _secureStorage.read(key: _kGoogleClientSecret) ?? '';
+      googleSecret = await _readSecret(_kGoogleClientSecret) ?? '';
     } catch (_) {}
 
     final savedGoogleId = prefs.getString(_kGoogleClientId) ?? '';
@@ -179,10 +179,10 @@ class OAuthService {
     await prefs.setString(_kGoogleClientId, config.googleClientId.trim());
     try {
       if (config.googleClientSecret.trim().isEmpty) {
-        await _secureStorage.delete(key: _kGoogleClientSecret);
+        await _deleteSecret(_kGoogleClientSecret);
       } else {
-        await _secureStorage.write(
-          key: _kGoogleClientSecret,
+        await _writeSecret(
+          _kGoogleClientSecret,
           value: config.googleClientSecret.trim(),
         );
       }
@@ -209,16 +209,38 @@ class OAuthService {
     );
   }
 
+  Future<String?> _readSecret(String key) async {
+    try {
+      final v = await _secureStorage.read(key: key);
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('fallback_$key');
+  }
+
+  Future<void> _writeSecret(String key, {required String value}) async {
+    try {
+      await _secureStorage.write(key: key, value: value);
+      return;
+    } catch (_) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('fallback_$key', value);
+    }
+  }
+
+  Future<void> _deleteSecret(String key) async {
+    try {
+      await _secureStorage.delete(key: key);
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('fallback_$key');
+  }
+
   Future<DomainSession> loadSession() async {
     final prefs = await SharedPreferences.getInstance();
-    String? googleToken;
-    String? msToken;
-    String? customToken;
-    try {
-      googleToken = await _secureStorage.read(key: _kGoogleToken);
-      msToken = await _secureStorage.read(key: _kMsToken);
-      customToken = await _secureStorage.read(key: _kCustomToken);
-    } catch (_) {}
+    final googleToken = await _readSecret(_kGoogleToken);
+    final msToken = await _readSecret(_kMsToken);
+    final customToken = await _readSecret(_kCustomToken);
 
     return DomainSession(
       googleEmail: prefs.getString(_kGoogleEmail),
@@ -277,7 +299,7 @@ class OAuthService {
         final accessToken = auth.accessToken;
         await prefs.setString(_kGoogleEmail, account.email);
         await prefs.setBool(_kGoogleDemo, false);
-        await _secureStorage.write(key: _kGoogleToken, value: accessToken);
+        await _writeSecret(_kGoogleToken, value: accessToken);
         return await loadSession();
       } on GoogleSignInException catch (e) {
         if (e.code == GoogleSignInExceptionCode.canceled) {
@@ -316,9 +338,9 @@ class OAuthService {
 
     await prefs.setString(_kGoogleEmail, email);
     await prefs.setBool(_kGoogleDemo, false);
-    await _secureStorage.write(key: _kGoogleToken, value: accessToken);
+    await _writeSecret(_kGoogleToken, value: accessToken);
     if (refreshToken != null && refreshToken.isNotEmpty) {
-      await _secureStorage.write(key: _kGoogleRefresh, value: refreshToken);
+      await _writeSecret(_kGoogleRefresh, value: refreshToken);
     }
     return loadSession();
   }
@@ -334,8 +356,8 @@ class OAuthService {
         final auth = await GoogleSignIn.instance.authorizationClient
             .authorizationForScopes(googleScopes);
         if (auth != null && auth.accessToken.isNotEmpty) {
-          await _secureStorage.write(
-            key: _kGoogleToken,
+          await _writeSecret(
+            _kGoogleToken,
             value: auth.accessToken,
           );
           return auth.accessToken;
@@ -348,7 +370,7 @@ class OAuthService {
 
     String? refreshToken;
     try {
-      refreshToken = await _secureStorage.read(key: _kGoogleRefresh);
+      refreshToken = await _readSecret(_kGoogleRefresh);
     } catch (_) {}
     if (refreshToken == null || refreshToken.isEmpty) return null;
 
@@ -368,7 +390,7 @@ class OAuthService {
       );
       final newAccess = resp.data['access_token'] as String?;
       if (newAccess != null) {
-        await _secureStorage.write(key: _kGoogleToken, value: newAccess);
+        await _writeSecret(_kGoogleToken, value: newAccess);
       }
       return newAccess;
     } catch (_) {
@@ -427,9 +449,9 @@ class OAuthService {
 
     await prefs.setString(_kMsEmail, email);
     await prefs.setBool(_kMsDemo, false);
-    await _secureStorage.write(key: _kMsToken, value: accessToken);
+    await _writeSecret(_kMsToken, value: accessToken);
     if (refreshToken != null && refreshToken.isNotEmpty) {
-      await _secureStorage.write(key: _kMsRefresh, value: refreshToken);
+      await _writeSecret(_kMsRefresh, value: refreshToken);
     }
     return loadSession();
   }
@@ -441,7 +463,7 @@ class OAuthService {
 
     String? refreshToken;
     try {
-      refreshToken = await _secureStorage.read(key: _kMsRefresh);
+      refreshToken = await _readSecret(_kMsRefresh);
     } catch (_) {}
     if (refreshToken == null || refreshToken.isEmpty) return null;
 
@@ -463,10 +485,10 @@ class OAuthService {
       final newAccess = resp.data['access_token'] as String?;
       final newRefresh = resp.data['refresh_token'] as String?;
       if (newAccess != null) {
-        await _secureStorage.write(key: _kMsToken, value: newAccess);
+        await _writeSecret(_kMsToken, value: newAccess);
       }
       if (newRefresh != null) {
-        await _secureStorage.write(key: _kMsRefresh, value: newRefresh);
+        await _writeSecret(_kMsRefresh, value: newRefresh);
       }
       return newAccess;
     } catch (_) {
@@ -508,9 +530,9 @@ class OAuthService {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kCustomEmail, email);
-    await _secureStorage.write(key: _kCustomToken, value: accessToken);
+    await _writeSecret(_kCustomToken, value: accessToken);
     if (refreshToken != null && refreshToken.isNotEmpty) {
-      await _secureStorage.write(key: _kCustomRefresh, value: refreshToken);
+      await _writeSecret(_kCustomRefresh, value: refreshToken);
     }
     return loadSession();
   }
@@ -523,7 +545,7 @@ class OAuthService {
 
     String? refreshToken;
     try {
-      refreshToken = await _secureStorage.read(key: _kCustomRefresh);
+      refreshToken = await _readSecret(_kCustomRefresh);
     } catch (_) {}
     if (refreshToken == null || refreshToken.isEmpty) return null;
 
@@ -540,10 +562,10 @@ class OAuthService {
       final newAccess = resp.data['access_token'] as String?;
       final newRefresh = resp.data['refresh_token'] as String?;
       if (newAccess != null) {
-        await _secureStorage.write(key: _kCustomToken, value: newAccess);
+        await _writeSecret(_kCustomToken, value: newAccess);
       }
       if (newRefresh != null) {
-        await _secureStorage.write(key: _kCustomRefresh, value: newRefresh);
+        await _writeSecret(_kCustomRefresh, value: newRefresh);
       }
       return newAccess;
     } catch (_) {
@@ -770,8 +792,8 @@ class OAuthService {
       } catch (_) {}
     }
     try {
-      await _secureStorage.delete(key: _kGoogleToken);
-      await _secureStorage.delete(key: _kGoogleRefresh);
+      await _deleteSecret(_kGoogleToken);
+      await _deleteSecret(_kGoogleRefresh);
     } catch (_) {}
     return loadSession();
   }
@@ -781,8 +803,8 @@ class OAuthService {
     await prefs.remove(_kMsEmail);
     await prefs.remove(_kMsDemo);
     try {
-      await _secureStorage.delete(key: _kMsToken);
-      await _secureStorage.delete(key: _kMsRefresh);
+      await _deleteSecret(_kMsToken);
+      await _deleteSecret(_kMsRefresh);
     } catch (_) {}
     return loadSession();
   }
@@ -791,8 +813,8 @@ class OAuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kCustomEmail);
     try {
-      await _secureStorage.delete(key: _kCustomToken);
-      await _secureStorage.delete(key: _kCustomRefresh);
+      await _deleteSecret(_kCustomToken);
+      await _deleteSecret(_kCustomRefresh);
     } catch (_) {}
     return loadSession();
   }
@@ -846,12 +868,25 @@ class OAuthService {
     }
 
     try {
-      final request = await server.first.timeout(const Duration(minutes: 5));
-      final code = request.uri.queryParameters['code'];
-      final error = request.uri.queryParameters['error'];
-      final errorDesc = request.uri.queryParameters['error_description'];
+      HttpRequest? callbackReq;
+      await for (final req in server.timeout(const Duration(minutes: 5))) {
+        final q = req.uri.queryParameters;
+        if (q.containsKey('code') || q.containsKey('error')) {
+          callbackReq = req;
+          break;
+        }
+        req.response.statusCode = HttpStatus.noContent;
+        await req.response.close();
+      }
+      if (callbackReq == null) {
+        throw Exception('Hết thời gian chờ đăng nhập.');
+      }
 
-      request.response
+      final code = callbackReq.uri.queryParameters['code'];
+      final error = callbackReq.uri.queryParameters['error'];
+      final errorDesc = callbackReq.uri.queryParameters['error_description'];
+
+      callbackReq.response
         ..statusCode = 200
         ..headers.contentType = ContentType.html
         ..write(
@@ -864,7 +899,7 @@ class OAuthService {
           '${error == null ? "Đang tự động quay lại AppContact và tải danh bạ..." : (errorDesc ?? error)}'
           '</p></div></body></html>',
         );
-      await request.response.close();
+      await callbackReq.response.close();
 
       if (isMobile) {
         try {

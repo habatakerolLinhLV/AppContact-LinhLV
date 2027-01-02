@@ -100,10 +100,14 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   }
 
   bool _connecting = false;
+  String? _inlineError;
 
   Future<void> _runConnect(Future<String> Function() action) async {
     if (_connecting) return;
-    setState(() => _connecting = true);
+    setState(() {
+      _connecting = true;
+      _inlineError = null;
+    });
     try {
       final msg = await action();
       if (mounted) {
@@ -112,11 +116,19 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
           SnackBar(content: Text(msg), duration: const Duration(seconds: 6)),
         );
       }
+    } on CloudAuthNotConfigured catch (e) {
+      if (mounted) {
+        setState(() {
+          _showDevSettings = true;
+          _inlineError =
+              'Trên máy tính (PC), cần nhập ${e.provider} Client ID 1 lần vào mục "Cấu hình kỹ thuật (IT Admin)" ở bên dưới rồi bấm kết nối lại. (Hoặc dùng nút Upload & Đồng bộ CSV/XLSX).';
+        });
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Chưa kết nối được: $e')),
-        );
+        setState(() {
+          _inlineError = 'Chưa kết nối được: $e';
+        });
       }
     } finally {
       if (mounted) setState(() => _connecting = false);
@@ -451,6 +463,30 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  if (_inlineError != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: p.red.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: p.red.withValues(alpha: 0.35),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Text(
+                        _inlineError!,
+                        style: TextStyle(
+                          color: p.red,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
 
                   // Clean 1-Tap Connect Cards — like Google Contacts
                   _ProviderCard(
