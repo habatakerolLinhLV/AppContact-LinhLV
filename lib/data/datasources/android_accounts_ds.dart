@@ -248,6 +248,30 @@ class AndroidAccountsBridge {
     }
   }
 
+  Future<bool> updateSystemContact({
+    required int rawId,
+    required String name,
+    required List<String> phones,
+    required List<String> emails,
+    String title = '',
+    String department = '',
+  }) async {
+    if (!isSupported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('updateSystemContact', {
+            'rawId': rawId,
+            'name': name,
+            'phones': phones,
+            'emails': emails,
+            'title': title,
+            'department': department,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static List<String> _cleanList(dynamic v) =>
       v is List ? v.whereType<String>().toList() : const [];
 

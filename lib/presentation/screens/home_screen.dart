@@ -418,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             MediaQuery.textScalerOf(context),
                           ),
                           addAutomaticKeepAlives: false,
-                          cacheExtent: 600,
+                          cacheExtent: 900,
                           itemCount: list.length,
                           itemBuilder: (context, index) {
                             final c = list[index];
@@ -528,7 +528,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   controller: _mobileScrollCtrl,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  cacheExtent: 600,
+                  cacheExtent: 900,
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
                   ),
@@ -1346,54 +1346,14 @@ class _MobileFlatContactRow extends StatelessWidget {
         ? const Color(0xFF0068FF)
         : const Color(0xFFFF9500);
 
-    return Dismissible(
-      key: ValueKey('swipe_${contact.id}'),
-      dismissThresholds: const {
-        DismissDirection.startToEnd: 0.25,
-        DismissDirection.endToStart: 0.25,
-      },
-      confirmDismiss: (dir) async {
-        if (dir == DismissDirection.startToEnd) {
-          _runSwipeAction(context, controller.swipeRightAction);
-        } else {
-          _runSwipeAction(context, controller.swipeLeftAction);
-        }
-        return false;
-      },
-      background: DecoratedBox(
-        decoration: BoxDecoration(color: rightColor, borderRadius: radius),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 16),
-            child: Text(
-              rightLabel,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-      ),
-      secondaryBackground: DecoratedBox(
-        decoration: BoxDecoration(color: leftColor, borderRadius: radius),
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Text(
-              leftLabel,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-      ),
+    return _FastSwipeRow(
+      radius: radius,
+      rightLabel: rightLabel,
+      rightColor: rightColor,
+      leftLabel: leftLabel,
+      leftColor: leftColor,
+      onSwipeRight: () => _runSwipeAction(context, controller.swipeRightAction),
+      onSwipeLeft: () => _runSwipeAction(context, controller.swipeLeftAction),
       child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -1618,29 +1578,147 @@ class _MobileContactDetailPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final current = controller.allContacts
+                .where((c) => c.id == contact.id)
+                .firstOrNull ??
+            contact;
         return Scaffold(
           backgroundColor: p.background,
           appBar: CupertinoNavigationBar(
             backgroundColor: p.card,
             middle: const Text('Chi tiết'),
             previousPageTitle: 'Danh bạ',
-            trailing: CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () => controller.toggleFavorite(contact.id),
-              child: Text(
-                controller.isFavorite(contact.id) ? 'Bỏ ghim' : 'Ghim',
-                style: TextStyle(color: p.blue, fontSize: 15),
-              ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CupertinoButton(
+                  padding: const EdgeInsets.only(right: 10),
+                  onPressed: () => controller.toggleFavorite(current.id),
+                  child: Text(
+                    controller.isFavorite(current.id) ? 'Bỏ ghim' : 'Ghim',
+                    style: TextStyle(color: p.blue, fontSize: 15),
+                  ),
+                ),
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: () => editPerson(context, controller, current),
+                  child: Text(
+                    'Sửa',
+                    style: TextStyle(
+                      color: p.blue,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           body: ContactDetailView(
-            contact: contact,
-            isFavorite: controller.isFavorite(contact.id),
-            onToggleFavorite: () => controller.toggleFavorite(contact.id),
+            contact: current,
+            isFavorite: controller.isFavorite(current.id),
+            onToggleFavorite: () => controller.toggleFavorite(current.id),
             enableHero: false,
           ),
         );
       },
+    );
+  }
+}
+
+/// Zero-Ticker GPU-only horizontal swipe row (no per-row AnimationController
+/// overhead during fast 120Hz vertical scrolling).
+class _FastSwipeRow extends StatefulWidget {
+  const _FastSwipeRow({
+    required this.radius,
+    required this.rightLabel,
+    required this.rightColor,
+    required this.leftLabel,
+    required this.leftColor,
+    required this.onSwipeRight,
+    required this.onSwipeLeft,
+    required this.child,
+  });
+
+  final BorderRadius radius;
+  final String rightLabel;
+  final Color rightColor;
+  final String leftLabel;
+  final Color leftColor;
+  final VoidCallback onSwipeRight;
+  final VoidCallback onSwipeLeft;
+  final Widget child;
+
+  @override
+  State<_FastSwipeRow> createState() => _FastSwipeRowState();
+}
+
+class _FastSwipeRowState extends State<_FastSwipeRow> {
+  final ValueNotifier<double> _dx = ValueNotifier(0.0);
+
+  @override
+  void dispose() {
+    _dx.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: (d) {
+        _dx.value = (_dx.value + d.delta.dx).clamp(-100.0, 100.0);
+      },
+      onHorizontalDragEnd: (_) {
+        final v = _dx.value;
+        _dx.value = 0.0;
+        if (v >= 56) {
+          HapticFeedback.mediumImpact();
+          widget.onSwipeRight();
+        } else if (v <= -56) {
+          HapticFeedback.lightImpact();
+          widget.onSwipeLeft();
+        }
+      },
+      onHorizontalDragCancel: () => _dx.value = 0.0,
+      child: ValueListenableBuilder<double>(
+        valueListenable: _dx,
+        child: widget.child,
+        builder: (context, dx, child) {
+          if (dx == 0.0) return child!;
+          final isRight = dx > 0;
+          return ClipRRect(
+            borderRadius: widget.radius,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: isRight ? widget.rightColor : widget.leftColor,
+                    ),
+                    child: Align(
+                      alignment:
+                          isRight ? Alignment.centerLeft : Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Text(
+                          isRight ? widget.rightLabel : widget.leftLabel,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Transform.translate(offset: Offset(dx, 0), child: child),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

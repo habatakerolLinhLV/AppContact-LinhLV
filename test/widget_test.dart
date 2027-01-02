@@ -185,4 +185,31 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     print('v5.0.0 rankedSearchResults(10,000 contacts, "tth"): ${sw.elapsedMicroseconds} us');
     ctrl.dispose();
   });
+
+  test('v5.1.0: updateContact modifies name, multiple phones, emails and updates search immediately', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final ctrl = ContactController();
+    final original = person('local_edit_1', 'Trần Văn A', ['0901111111']);
+    ctrl.setContactsForTest([original]);
+
+    final ok = await ctrl.updateContact(
+      original: original,
+      name: 'Trần Văn An',
+      phones: ['0901111111', '0988888888'],
+      emails: ['an.tv@seabank.com.vn'],
+      jobTitle: 'Trưởng phòng',
+      department: 'Khối CNTT',
+      notes: 'Đã cập nhật',
+    );
+    expect(ok, isTrue);
+    final updated = ctrl.allContacts.single;
+    expect(updated.displayName, 'Trần Văn An');
+    expect(updated.phones, ['0901111111', '0988888888']);
+    expect(updated.emails, ['an.tv@seabank.com.vn']);
+    expect(updated.jobTitle, 'Trưởng phòng');
+    ctrl.setSearchQuery('tva');
+    expect(ctrl.rankedSearchResults().single.displayName, 'Trần Văn An');
+    ctrl.dispose();
+  });
 }

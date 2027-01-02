@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 
 import '../../domain/models/contact_model.dart';
+import '../../core/theme/apple_theme.dart';
 import '../../core/utils/ott_launcher.dart';
 import '../../data/datasources/android_accounts_ds.dart';
 import '../controllers/contact_controller.dart';
@@ -572,83 +573,275 @@ Future<bool> addPerson(
           }
         }
 
+        final p = ApplePalette.of(ctx);
+        final initials = () {
+          final parts = fields[0].trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+          if (parts.isEmpty) return '+';
+          if (parts.length == 1) return parts.first[0].toUpperCase();
+          return (parts.first[0] + parts.last[0]).toUpperCase();
+        }();
         return PopScope(
           canPop: !busy,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              10,
-              18,
-              MediaQuery.viewInsetsOf(ctx).bottom + 24,
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.background,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
             ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TextButton(
-                        onPressed: busy ? null : () => Navigator.pop(ctx),
-                        child: const Text('Hủy'),
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                10,
+                16,
+                MediaQuery.viewInsetsOf(ctx).bottom + 24,
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: p.border,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
                       ),
-                      const Flexible(
-                        child: Text(
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          onPressed: busy ? null : () => Navigator.pop(ctx),
+                          child: Text('Hủy', style: TextStyle(color: p.blue, fontSize: 16)),
+                        ),
+                        Text(
                           'Liên hệ mới',
-                          style: TextStyle(fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            color: p.text,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          onPressed: busy ? null : save,
+                          child: Text(
+                            'Lưu',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Center(
+                      child: Container(
+                        width: 76,
+                        height: 76,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [p.blue.withValues(alpha: 0.78), p.blue],
+                          ),
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: p.blue.withValues(alpha: 0.25),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: Text(
+                            initials,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: busy ? null : save,
-                        child: const Text('Lưu'),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: p.card,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.border, width: 0.5),
+                      ),
+                      child: Column(
+                        children: [
+                          for (final item in [
+                            (0, 'Họ và tên', TextInputType.name),
+                            (1, 'Số điện thoại', TextInputType.phone),
+                            (2, 'Email (tùy chọn)', TextInputType.emailAddress),
+                          ]) ...[
+                            if (item.$1 > 0) Divider(height: 0.5, color: p.border),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 4,
+                              ),
+                              child: TextFormField(
+                                initialValue: fields[item.$1],
+                                onChanged: (v) {
+                                  fields[item.$1] = v;
+                                  if (item.$1 == 0) update(() {});
+                                },
+                                enabled: !busy,
+                                keyboardType: item.$3,
+                                style: TextStyle(color: p.text, fontSize: 15.5),
+                                decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  hintText: item.$2,
+                                  hintStyle: TextStyle(color: p.muted, fontSize: 15),
+                                  labelText: item.$2,
+                                  labelStyle: TextStyle(color: p.muted, fontSize: 13),
+                                  floatingLabelBehavior: FloatingLabelBehavior.never,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6, bottom: 6),
+                      child: Text(
+                        'LƯU VÀO TÀI KHOẢN',
+                        style: TextStyle(
+                          color: p.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: p.card,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.border, width: 0.5),
+                      ),
+                      child: Column(
+                        children: [
+                          for (final (i, entry) in choices.entries.indexed) ...[
+                            if (i > 0) Divider(height: 0.5, color: p.border),
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: busy
+                                  ? null
+                                  : () => update(() {
+                                      target = entry.key;
+                                      error = '';
+                                    }),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: (entry.key.contains('google')
+                                                ? const Color(0xFF34C759)
+                                                : entry.key.contains('exchange') ||
+                                                        entry.key.contains('outlook') ||
+                                                        entry.key.contains('microsoft')
+                                                    ? const Color(0xFF0A84FF)
+                                                    : p.muted)
+                                            .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Icon(
+                                        entry.key == 'local'
+                                            ? CupertinoIcons.device_phone_portrait
+                                            : entry.key == 'system'
+                                                ? CupertinoIcons.folder_fill
+                                                : CupertinoIcons.person_crop_circle_fill,
+                                        size: 16,
+                                        color: entry.key.contains('google')
+                                            ? const Color(0xFF34C759)
+                                            : entry.key.contains('exchange') ||
+                                                    entry.key.contains('outlook') ||
+                                                    entry.key.contains('microsoft')
+                                                ? const Color(0xFF0A84FF)
+                                                : p.muted,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        entry.value,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.text,
+                                          fontSize: 14,
+                                          fontWeight: target == entry.key
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                        ),
+                                      ),
+                                    ),
+                                    if (target == entry.key)
+                                      Icon(
+                                        CupertinoIcons.checkmark_alt,
+                                        size: 18,
+                                        color: p.blue,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        switch (target) {
+                          'local' =>
+                            'Chỉ lưu trong AppContact trên máy này. Gỡ ứng dụng sẽ mất dữ liệu này.',
+                          'system' =>
+                            'Chọn tài khoản hoặc bộ nhớ máy trong danh bạ hệ thống.',
+                          _ =>
+                            'Lưu trực tiếp vào tài khoản đã chọn và tự động đồng bộ.',
+                        },
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    ),
+                    if (busy) ...[
+                      const SizedBox(height: 10),
+                      const Center(child: CupertinoActivityIndicator()),
+                    ],
+                    if (error.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        error,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: p.red, fontSize: 13),
                       ),
                     ],
-                  ),
-                  for (final item in [
-                    (0, 'Họ và tên', TextInputType.name),
-                    (1, 'Số điện thoại', TextInputType.phone),
-                    (2, 'Email (tùy chọn)', TextInputType.emailAddress),
-                  ])
-                    TextFormField(
-                      initialValue: fields[item.$1],
-                      onChanged: (v) => fields[item.$1] = v,
-                      enabled: !busy,
-                      keyboardType: item.$3,
-                      decoration: InputDecoration(labelText: item.$2),
-                    ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    initialValue: target,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Lưu vào'),
-                    items: [
-                      for (final e in choices.entries)
-                        DropdownMenuItem(
-                          value: e.key,
-                          child: Text(e.value, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: busy
-                        ? null
-                        : (v) => update(() {
-                            target = v!;
-                            error = '';
-                          }),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(switch (target) {
-                    'local' => 'Chỉ lưu trong AppContact trên máy này. Gỡ ứng dụng sẽ mất dữ liệu này.',
-                    'system' => 'Chọn tài khoản hoặc bộ nhớ máy trong danh bạ hệ thống nếu được hỗ trợ.',
-                    _ => 'Cấp quyền ghi danh bạ cá nhân cho đúng tài khoản đã chọn.',
-                  }),
-                  if (busy) const LinearProgressIndicator(),
-                  if (error.isNotEmpty)
-                    Text(
-                      error,
-                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -657,4 +850,361 @@ Future<bool> addPerson(
     ),
   );
   return result == true;
+}
+
+/// Apple iOS-style Contact Editor for modifying name, multiple phones, emails,
+/// job title, department, and notes directly from ContactDetailView.
+Future<AppContact?> editPerson(
+  BuildContext context,
+  ContactController ctrl,
+  AppContact contact,
+) async {
+  final nameCtrl = TextEditingController(text: contact.displayName);
+  final titleCtrl = TextEditingController(text: contact.jobTitle ?? '');
+  final deptCtrl = TextEditingController(text: contact.department ?? '');
+  final notesCtrl = TextEditingController(text: contact.notes ?? '');
+  final phoneCtrls = [
+    for (final ph in contact.phones) TextEditingController(text: ph),
+    if (contact.phones.isEmpty) TextEditingController(),
+  ];
+  final emailCtrls = [
+    for (final em in contact.emails) TextEditingController(text: em),
+  ];
+
+  var busy = false;
+  var error = '';
+
+  final saved = await showModalBottomSheet<bool>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheet) => StatefulBuilder(
+      builder: (ctx, update) {
+        final p = ApplePalette.of(ctx);
+        Future<void> save() async {
+          if (busy) return;
+          final name = nameCtrl.text.trim();
+          final phones = phoneCtrls
+              .map((c) => c.text.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          final emails = emailCtrls
+              .map((c) => c.text.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (name.isEmpty || (phones.isEmpty && emails.isEmpty)) {
+            update(() => error = 'Nhập tên và ít nhất 1 số điện thoại hoặc email.');
+            return;
+          }
+          update(() {
+            busy = true;
+            error = '';
+          });
+          final ok = await ctrl.updateContact(
+            original: contact,
+            name: name,
+            phones: phones,
+            emails: emails,
+            jobTitle: titleCtrl.text.trim(),
+            department: deptCtrl.text.trim(),
+            notes: notesCtrl.text.trim(),
+          );
+          if (!ctx.mounted) return;
+          if (!ok) {
+            update(() {
+              busy = false;
+              error = 'Không ghi được thay đổi. Kiểm tra quyền sửa danh bạ.';
+            });
+            return;
+          }
+          Navigator.pop(ctx, true);
+        }
+
+        return Container(
+          decoration: BoxDecoration(
+            color: p.background,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          ),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              10,
+              16,
+              MediaQuery.viewInsetsOf(ctx).bottom + 24,
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: p.border,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        onPressed: busy ? null : () => Navigator.pop(ctx, false),
+                        child: Text('Hủy', style: TextStyle(color: p.blue, fontSize: 16)),
+                      ),
+                      Text(
+                        'Sửa liên hệ',
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        onPressed: busy ? null : save,
+                        child: Text(
+                          'Xong',
+                          style: TextStyle(
+                            color: p.blue,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: Column(
+                      children: [
+                        CupertinoTextField(
+                          controller: nameCtrl,
+                          placeholder: 'Họ và tên',
+                          padding: const EdgeInsets.all(13),
+                          decoration: null,
+                          style: TextStyle(color: p.text, fontSize: 15.5),
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        CupertinoTextField(
+                          controller: titleCtrl,
+                          placeholder: 'Chức vụ',
+                          padding: const EdgeInsets.all(13),
+                          decoration: null,
+                          style: TextStyle(color: p.text, fontSize: 15),
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        CupertinoTextField(
+                          controller: deptCtrl,
+                          placeholder: 'Phòng ban / Cơ quan',
+                          padding: const EdgeInsets.all(13),
+                          decoration: null,
+                          style: TextStyle(color: p.text, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6, bottom: 6),
+                    child: Text(
+                      'SỐ ĐIỆN THOẠI',
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < phoneCtrls.length; i++) ...[
+                          if (i > 0) Divider(height: 0.5, color: p.border),
+                          Row(
+                            children: [
+                              const SizedBox(width: 12),
+                              GestureDetector(
+                                onTap: () => update(() => phoneCtrls.removeAt(i)),
+                                child: Icon(
+                                  CupertinoIcons.minus_circle_fill,
+                                  color: p.red,
+                                  size: 20,
+                                ),
+                              ),
+                              Expanded(
+                                child: CupertinoTextField(
+                                  controller: phoneCtrls[i],
+                                  keyboardType: TextInputType.phone,
+                                  placeholder: 'Số điện thoại',
+                                  padding: const EdgeInsets.all(13),
+                                  decoration: null,
+                                  style: TextStyle(color: p.text, fontSize: 15.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (phoneCtrls.isNotEmpty) Divider(height: 0.5, color: p.border),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => update(
+                            () => phoneCtrls.add(TextEditingController()),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  CupertinoIcons.plus_circle_fill,
+                                  color: p.green,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'thêm số điện thoại',
+                                  style: TextStyle(
+                                    color: p.green,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6, bottom: 6),
+                    child: Text(
+                      'EMAIL',
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < emailCtrls.length; i++) ...[
+                          if (i > 0) Divider(height: 0.5, color: p.border),
+                          Row(
+                            children: [
+                              const SizedBox(width: 12),
+                              GestureDetector(
+                                onTap: () => update(() => emailCtrls.removeAt(i)),
+                                child: Icon(
+                                  CupertinoIcons.minus_circle_fill,
+                                  color: p.red,
+                                  size: 20,
+                                ),
+                              ),
+                              Expanded(
+                                child: CupertinoTextField(
+                                  controller: emailCtrls[i],
+                                  keyboardType: TextInputType.emailAddress,
+                                  placeholder: 'Địa chỉ email',
+                                  padding: const EdgeInsets.all(13),
+                                  decoration: null,
+                                  style: TextStyle(color: p.text, fontSize: 15),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (emailCtrls.isNotEmpty) Divider(height: 0.5, color: p.border),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => update(
+                            () => emailCtrls.add(TextEditingController()),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  CupertinoIcons.plus_circle_fill,
+                                  color: p.green,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'thêm email',
+                                  style: TextStyle(
+                                    color: p.green,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 0.5),
+                    ),
+                    child: CupertinoTextField(
+                      controller: notesCtrl,
+                      placeholder: 'Ghi chú',
+                      maxLines: 3,
+                      padding: const EdgeInsets.all(13),
+                      decoration: null,
+                      style: TextStyle(color: p.text, fontSize: 14.5),
+                    ),
+                  ),
+                  if (busy) ...[
+                    const SizedBox(height: 10),
+                    const Center(child: CupertinoActivityIndicator()),
+                  ],
+                  if (error.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: p.red, fontSize: 13),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  if (saved != true) return null;
+  return ctrl.allContacts.where((c) => c.id == contact.id).firstOrNull;
 }

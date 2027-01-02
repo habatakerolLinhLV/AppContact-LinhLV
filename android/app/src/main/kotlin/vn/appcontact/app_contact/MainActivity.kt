@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private var pendingCallResult: MethodChannel.Result? = null
     private var pendingSimListResult: MethodChannel.Result? = null
     private var pendingInsertArgs: Map<String, String>? = null
+    private var pendingUpdateArgs: Map<String, Any?>? = null
     private var pendingInsertResult: MethodChannel.Result? = null
 
     private var accountsChannel: MethodChannel? = null
@@ -221,6 +222,32 @@ class MainActivity : FlutterActivity() {
                         runInBackground(result) { performInsertSystemContact(args) }
                     } else {
                         pendingInsertArgs = args
+                        pendingInsertResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.WRITE_CONTACTS),
+                            writeContactsPermissionRequestCode
+                        )
+                    }
+                }
+                "updateSystemContact" -> {
+                    val rawId = (call.argument<Number>("rawId"))?.toLong()
+                    if (rawId == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val args = mapOf<String, Any?>(
+                        "rawId" to rawId,
+                        "name" to (call.argument<String>("name") ?: ""),
+                        "phones" to (call.argument<List<String>>("phones") ?: emptyList<String>()),
+                        "emails" to (call.argument<List<String>>("emails") ?: emptyList<String>()),
+                        "title" to (call.argument<String>("title") ?: ""),
+                        "department" to (call.argument<String>("department") ?: "")
+                    )
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                        runInBackground(result) { performUpdateSystemContact(args) }
+                    } else {
+                        pendingUpdateArgs = args
                         pendingInsertResult = result
                         ActivityCompat.requestPermissions(
                             this,
@@ -527,15 +554,21 @@ class MainActivity : FlutterActivity() {
             }
             writeContactsPermissionRequestCode -> {
                 val cb = pendingInsertResult
-                val args = pendingInsertArgs
+                val insArgs = pendingInsertArgs
+                val updArgs = pendingUpdateArgs
                 pendingInsertResult = null
                 pendingInsertArgs = null
-                if (cb == null || args == null) return
+                pendingUpdateArgs = null
+                if (cb == null) return
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                if (granted) {
-                    runInBackground(cb) { performInsertSystemContact(args) }
-                } else {
+                if (!granted) {
                     cb.error("PERMISSION_DENIED", "WRITE_CONTACTS denied", null)
+                    return
+                }
+                if (insArgs != null) {
+                    runInBackground(cb) { performInsertSystemContact(insArgs) }
+                } else if (updArgs != null) {
+                    runInBackground(cb) { performUpdateSystemContact(updArgs) }
                 }
             }
         }
@@ -609,5 +642,76 @@ class MainActivity : FlutterActivity() {
             }
         }
         return rawId
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun performUpdateSystemContact(args: Map<String, Any?>): Boolean {
+        val rawId = (args["rawId"] as? Long) ?: return false
+        val name = (args["name"] as? String)?.trim() ?: ""
+        val phones = (args["phones"] as? List<String>) ?: emptyList()
+        val emails = (args["emails"] as? List<String>) ?: emptyList()
+        val title = (args["title"] as? String)?.trim() ?: ""
+        val department = (args["department"] as? String)?.trim() ?: ""
+
+        val ops = ArrayList<ContentProviderOperation>()
+        ops.add(
+            ContentProviderOperation.newDelete(ContactsContract.Data.CONTENT_URI)
+                .withSelection(
+                    "${ContactsContract.Data.RAW_CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE} IN (?,?,?,?)",
+                    arrayOf(
+                        rawId.toString(),
+                        StructuredName.CONTENT_ITEM_TYPE,
+                        Phone.CONTENT_ITEM_TYPE,
+                        Email.CONTENT_ITEM_TYPE,
+                        Organization.CONTENT_ITEM_TYPE
+                    )
+                )
+                .build()
+        )
+        if (name.isNotEmpty()) {
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                    .withValue(ContactsContract.Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
+                    .withValue(StructuredName.DISPLAY_NAME, name)
+                    .build()
+            )
+        }
+        for ((i, ph) in phones.withIndex()) {
+            val cleaned = ph.trim()
+            if (cleaned.isEmpty()) continue
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                    .withValue(ContactsContract.Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
+                    .withValue(Phone.NUMBER, cleaned)
+                    .withValue(Phone.TYPE, if (i == 0) Phone.TYPE_MOBILE else Phone.TYPE_WORK)
+                    .build()
+            )
+        }
+        for (em in emails) {
+            val cleaned = em.trim()
+            if (cleaned.isEmpty()) continue
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                    .withValue(ContactsContract.Data.MIMETYPE, Email.CONTENT_ITEM_TYPE)
+                    .withValue(Email.ADDRESS, cleaned)
+                    .withValue(Email.TYPE, Email.TYPE_WORK)
+                    .build()
+            )
+        }
+        if (title.isNotEmpty() || department.isNotEmpty()) {
+            ops.add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                    .withValue(ContactsContract.Data.MIMETYPE, Organization.CONTENT_ITEM_TYPE)
+                    .withValue(Organization.TITLE, title)
+                    .withValue(Organization.DEPARTMENT, department)
+                    .build()
+            )
+        }
+        contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+        return true
     }
 }

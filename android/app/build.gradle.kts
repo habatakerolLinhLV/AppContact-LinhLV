@@ -57,6 +57,19 @@ android {
             )
         }
     }
+
+    packaging {
+        jniLibs {
+            excludes += listOf("**/libsqlite3.so")
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/*.txt",
+                "META-INF/androidx/**",
+                "**/*.kotlin_builtins",
+            )
+        }
+    }
 }
 
 kotlin {
