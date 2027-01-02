@@ -30,9 +30,10 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
   UploadDedupeResult? _result;
   bool _loadingFile = false;
   bool _syncing = false;
+  bool _includeUpdates = true;
   int _doneCount = 0;
   int _totalCount = 0;
-  int _previewTab = 0; // 0: new, 1: duplicates
+  int _previewTab = 0; // 0: new, 1: updates, 2: unchanged
   String? _statusMessage;
   String? _errorMessage;
 
@@ -64,7 +65,9 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
         _loadingFile = false;
         if (res != null) {
           _result = res;
-          _previewTab = 0;
+          _previewTab = res.newContacts.isNotEmpty
+              ? 0
+              : (res.toUpdate.isNotEmpty ? 1 : 2);
         }
       });
     } catch (e) {
@@ -78,19 +81,23 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
 
   Future<void> _syncToGoogle() async {
     final res = _result;
-    if (res == null || res.newContacts.isEmpty) return;
+    if (res == null) return;
+    final updates = _includeUpdates ? res.toUpdate : const <UpdateUploadItem>[];
+    final total = res.newContacts.length + updates.length;
+    if (total == 0) return;
 
     setState(() {
       _syncing = true;
       _doneCount = 0;
-      _totalCount = res.newContacts.length;
+      _totalCount = total;
       _errorMessage = null;
       _statusMessage = null;
     });
 
     try {
-      final count = await widget.controller.syncUploadedContactsToGoogle(
-        res.newContacts,
+      final summary = await widget.controller.syncUploadedContactsToGoogle(
+        newContacts: res.newContacts,
+        toUpdate: updates,
         onProgress: (done, total) {
           if (!mounted) return;
           setState(() {
@@ -103,9 +110,10 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
       setState(() {
         _syncing = false;
         _statusMessage =
-            'Đã đẩy $count liên hệ mới lên Google Contacts (bỏ qua ${res.duplicates.length} liên hệ trùng).';
+            'Đã đồng bộ Google: thêm mới ${summary.created}, cập nhật ${summary.updated} (bỏ qua ${res.duplicates.length} giống hệt).';
         _result = UploadDedupeResult(
           newContacts: const [],
+          toUpdate: _includeUpdates ? const [] : res.toUpdate,
           duplicates: res.duplicates,
         );
       });
@@ -120,21 +128,28 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
 
   Future<void> _saveLocalOnly() async {
     final res = _result;
-    if (res == null || res.newContacts.isEmpty) return;
+    if (res == null) return;
+    final updates = _includeUpdates ? res.toUpdate : const <UpdateUploadItem>[];
+    final toSave = [
+      ...res.newContacts,
+      ...updates.map((u) => u.mergedContact),
+    ];
+    if (toSave.isEmpty) return;
     setState(() {
       _syncing = true;
       _errorMessage = null;
     });
     try {
-      await FileImportDataSource().saveImportedContacts(res.newContacts);
+      await FileImportDataSource().saveImportedContacts(toSave);
       await widget.controller.syncNow(silent: true);
       if (!mounted) return;
       setState(() {
         _syncing = false;
         _statusMessage =
-            'Đã lưu ${res.newContacts.length} liên hệ mới vào máy (bỏ qua ${res.duplicates.length} trùng).';
+            'Đã lưu ${toSave.length} liên hệ vào máy (bỏ qua ${res.duplicates.length} giống hệt).';
         _result = UploadDedupeResult(
           newContacts: const [],
+          toUpdate: _includeUpdates ? const [] : res.toUpdate,
           duplicates: res.duplicates,
         );
       });
@@ -152,10 +167,21 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
     final p = ApplePalette.of(context);
     final res = _result;
     final googleEmail = widget.controller.session.googleEmail;
+    final updateCount =
+        (res != null && _includeUpdates) ? res.toUpdate.length : 0;
+    final actionTotal = (res?.newContacts.length ?? 0) + updateCount;
+
+    String actionLabel() {
+      final n = res?.newContacts.length ?? 0;
+      final u = updateCount;
+      if (n > 0 && u > 0) return 'Đẩy $n mới & Cập nhật $u lên Google';
+      if (u > 0) return 'Cập nhật $u liên hệ thay đổi lên Google';
+      return 'Đẩy $n liên hệ mới lên Google';
+    }
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.9,
       ),
       decoration: BoxDecoration(
         color: p.card,
@@ -184,7 +210,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Upload & Đồng bộ Google',
+                          'Upload & Cập nhật Google',
                           style: TextStyle(
                             color: p.text,
                             fontSize: 18,
@@ -350,7 +376,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
 
                     if (res != null) ...[
                       const SizedBox(height: 12),
-                      // Step 2: Dedupe Stats
+                      // Step 2: 3-Way Dedupe & Diff Stats
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -362,7 +388,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '2. KẾT QUẢ LỌC TRÙNG TỰ ĐỘNG',
+                              '2. PHÂN TÍCH MỚI & THAY ĐỔI THÔNG TIN',
                               style: TextStyle(
                                 color: p.muted,
                                 fontSize: 11,
@@ -374,27 +400,55 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                             Row(
                               children: [
                                 _StatBox(
-                                  label: 'Trong file',
-                                  value: '${res.total}',
-                                  color: p.text,
-                                  palette: p,
-                                ),
-                                const SizedBox(width: 8),
-                                _StatBox(
-                                  label: 'Mới (Sẽ đẩy)',
+                                  label: 'Mới hoàn toàn',
                                   value: '${res.newContacts.length}',
                                   color: p.green,
                                   palette: p,
                                 ),
                                 const SizedBox(width: 8),
                                 _StatBox(
-                                  label: 'Trùng (Bỏ qua)',
+                                  label: 'Có thay đổi',
+                                  value: '${res.toUpdate.length}',
+                                  color: p.blue,
+                                  palette: p,
+                                ),
+                                const SizedBox(width: 8),
+                                _StatBox(
+                                  label: 'Giống hệt',
                                   value: '${res.duplicates.length}',
                                   color: const Color(0xFFFF9500),
                                   palette: p,
                                 ),
                               ],
                             ),
+                            if (res.toUpdate.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Cập nhật cả ${res.toUpdate.length} CBNV đổi chức danh / phòng ban',
+                                      style: TextStyle(
+                                        color: p.text,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  CupertinoSwitch(
+                                    value: _includeUpdates,
+                                    activeTrackColor: p.blue,
+                                    onChanged: _syncing
+                                        ? null
+                                        : (v) => setState(
+                                            () => _includeUpdates = v,
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             if (_syncing && _totalCount > 0) ...[
                               const SizedBox(height: 12),
                               ClipRRect(
@@ -407,7 +461,7 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Đang đẩy lên Google... $_doneCount/$_totalCount',
+                                'Đang đồng bộ lên Google... $_doneCount/$_totalCount',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   color: p.blue,
@@ -416,16 +470,16 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                                 ),
                               ),
                             ],
-                            if (res.newContacts.isNotEmpty) ...[
+                            if (actionTotal > 0) ...[
                               const SizedBox(height: 12),
                               SizedBox(
                                 width: double.infinity,
                                 child: CupertinoButton.filled(
                                   onPressed: _syncing ? null : _syncToGoogle,
                                   child: Text(
-                                    'Đẩy ${res.newContacts.length} liên hệ mới lên Google',
+                                    actionLabel(),
                                     style: const TextStyle(
-                                      fontSize: 14,
+                                      fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -455,29 +509,43 @@ class _UploadSyncSheetState extends State<_UploadSyncSheet> {
                       ),
 
                       const SizedBox(height: 12),
-                      // Step 3: Preview Tabs
-                      Row(
-                        children: [
-                          _PreviewTabChip(
-                            label: 'Liên hệ mới (${res.newContacts.length})',
-                            selected: _previewTab == 0,
-                            palette: p,
-                            onTap: () => setState(() => _previewTab = 0),
-                          ),
-                          const SizedBox(width: 8),
-                          _PreviewTabChip(
-                            label: 'Đã trùng · Bỏ qua (${res.duplicates.length})',
-                            selected: _previewTab == 1,
-                            palette: p,
-                            onTap: () => setState(() => _previewTab = 1),
-                          ),
-                        ],
+                      // Step 3: 3 Preview Tabs
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _PreviewTabChip(
+                              label: 'Mới (${res.newContacts.length})',
+                              selected: _previewTab == 0,
+                              palette: p,
+                              onTap: () => setState(() => _previewTab = 0),
+                            ),
+                            const SizedBox(width: 8),
+                            _PreviewTabChip(
+                              label: 'Thay đổi (${res.toUpdate.length})',
+                              selected: _previewTab == 1,
+                              palette: p,
+                              onTap: () => setState(() => _previewTab = 1),
+                            ),
+                            const SizedBox(width: 8),
+                            _PreviewTabChip(
+                              label: 'Giống hệt (${res.duplicates.length})',
+                              selected: _previewTab == 2,
+                              palette: p,
+                              onTap: () => setState(() => _previewTab = 2),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       if (_previewTab == 0)
                         ...res.newContacts
                             .take(40)
                             .map((c) => _NewContactCard(contact: c, palette: p))
+                      else if (_previewTab == 1)
+                        ...res.toUpdate
+                            .take(40)
+                            .map((u) => _UpdateContactCard(item: u, palette: p))
                       else
                         ...res.duplicates
                             .take(40)
@@ -654,6 +722,73 @@ class _NewContactCard extends StatelessWidget {
             Text(
               'Địa chỉ: ${contact.officeLocation}',
               style: TextStyle(color: p.muted, fontSize: 12),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UpdateContactCard extends StatelessWidget {
+  const _UpdateContactCard({required this.item, required this.palette});
+  final UpdateUploadItem item;
+  final ApplePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: p.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.blue.withValues(alpha: 0.35), width: 0.7),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  item.mergedContact.displayName,
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: p.blueSoft,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  'Cập nhật',
+                  style: TextStyle(
+                    color: p.blue,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          for (final ch in item.changes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                '• $ch',
+                style: TextStyle(
+                  color: p.blue,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ),
         ],
       ),

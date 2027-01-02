@@ -696,6 +696,69 @@ class OAuthService {
     return (response.data['resourceName'] as String?) ?? '';
   }
 
+  /// Updates an existing Google Contact (fetching its latest etag first).
+  Future<void> updateGoogleContactFull({
+    required String accessToken,
+    required String resourceName,
+    required String displayName,
+    required List<String> phones,
+    required List<String> emails,
+    String? company,
+    String? department,
+    String? jobTitle,
+    String? address,
+    String? notes,
+  }) async {
+    final headers = {'Authorization': 'Bearer $accessToken'};
+    final metaResp = await _dio.get(
+      'https://people.googleapis.com/v1/$resourceName',
+      queryParameters: const {'personFields': 'metadata'},
+      options: Options(headers: headers, followRedirects: false),
+    );
+    final etag = metaResp.data['etag'] as String?;
+
+    final orgMap = <String, dynamic>{
+      if (company != null && company.trim().isNotEmpty) 'name': company.trim(),
+      if (department != null && department.trim().isNotEmpty)
+        'department': department.trim(),
+      if (jobTitle != null && jobTitle.trim().isNotEmpty)
+        'title': jobTitle.trim(),
+    };
+
+    await _dio.patch(
+      'https://people.googleapis.com/v1/$resourceName:updateContact',
+      queryParameters: const {
+        'updatePersonFields':
+            'names,phoneNumbers,emailAddresses,organizations,addresses,biographies',
+      },
+      options: Options(headers: headers, followRedirects: false),
+      data: {
+        if (etag != null) 'etag': etag,
+        'names': [
+          {'displayName': displayName, 'givenName': displayName},
+        ],
+        'phoneNumbers': [
+          for (var i = 0; i < phones.length; i++)
+            {'value': phones[i], 'type': i == 0 ? 'mobile' : 'work'},
+        ],
+        'emailAddresses': [
+          for (final e in emails) {'value': e},
+        ],
+        'organizations': orgMap.isNotEmpty ? [orgMap] : [],
+        'addresses': (address != null && address.trim().isNotEmpty)
+            ? [
+                {'formattedValue': address.trim()},
+              ]
+            : [],
+        'biographies': (notes != null && notes.trim().isNotEmpty)
+            ? [
+                {'value': notes.trim(), 'contentType': 'TEXT_PLAIN'},
+              ]
+            : [],
+      },
+    );
+  }
+
   Future<DomainSession> signOutGoogle() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kGoogleEmail);

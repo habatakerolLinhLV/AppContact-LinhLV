@@ -15,14 +15,27 @@ class DuplicateUploadItem {
   final String reason;
 }
 
+class UpdateUploadItem {
+  const UpdateUploadItem({
+    required this.existing,
+    required this.mergedContact,
+    required this.changes,
+  });
+  final AppContact existing;
+  final AppContact mergedContact;
+  final List<String> changes;
+}
+
 class UploadDedupeResult {
   const UploadDedupeResult({
     required this.newContacts,
+    this.toUpdate = const [],
     required this.duplicates,
   });
   final List<AppContact> newContacts;
+  final List<UpdateUploadItem> toUpdate;
   final List<DuplicateUploadItem> duplicates;
-  int get total => newContacts.length + duplicates.length;
+  int get total => newContacts.length + toUpdate.length + duplicates.length;
 }
 
 /// Imports corporate/personal contacts from standard vCard (.vcf) or CSV (.csv)
@@ -137,64 +150,189 @@ class FileImportDataSource {
     }
   }
 
-  /// Filters out contacts already present in `existing` (and intra-file duplicates)
-  /// by matching normalized phone numbers or lowercase emails.
+  /// Classifies uploaded contacts into 3 groups:
+  /// - `newContacts`: brand-new contacts to create
+  /// - `toUpdate`: existing contacts whose title, department, address, notes, or phones/emails changed
+  /// - `duplicates`: identical contacts with no new changes
   static UploadDedupeResult deduplicateForUpload(
     List<AppContact> uploaded,
     List<AppContact> existing,
   ) {
-    final existingPhones = <String>{};
-    final existingEmails = <String>{};
+    final byPhone = <String, AppContact>{};
+    final byEmail = <String, AppContact>{};
 
     for (final c in existing) {
       for (final p in c.phones) {
         final norm = _phoneDedupeKey(p);
-        if (norm.isNotEmpty) existingPhones.add(norm);
+        if (norm.isNotEmpty) byPhone.putIfAbsent(norm, () => c);
       }
       for (final e in c.emails) {
         final norm = e.trim().toLowerCase();
-        if (norm.isNotEmpty) existingEmails.add(norm);
+        if (norm.isNotEmpty) byEmail.putIfAbsent(norm, () => c);
       }
     }
 
     final newContacts = <AppContact>[];
+    final toUpdate = <UpdateUploadItem>[];
     final duplicates = <DuplicateUploadItem>[];
 
     for (final c in uploaded) {
-      String? dupReason;
+      AppContact? match;
+      String? matchReason;
+
       for (final p in c.phones) {
         final norm = _phoneDedupeKey(p);
-        if (norm.isNotEmpty && existingPhones.contains(norm)) {
-          dupReason = 'Trùng SĐT ($p)';
+        if (norm.isNotEmpty && byPhone.containsKey(norm)) {
+          match = byPhone[norm];
+          matchReason = 'Trùng SĐT ($p)';
           break;
         }
       }
-      if (dupReason == null) {
+      if (match == null) {
         for (final e in c.emails) {
           final norm = e.trim().toLowerCase();
-          if (norm.isNotEmpty && existingEmails.contains(norm)) {
-            dupReason = 'Trùng Email ($e)';
+          if (norm.isNotEmpty && byEmail.containsKey(norm)) {
+            match = byEmail[norm];
+            matchReason = 'Trùng Email ($e)';
             break;
           }
         }
       }
 
-      if (dupReason != null) {
-        duplicates.add(DuplicateUploadItem(contact: c, reason: dupReason));
+      if (match != null) {
+        final diff = _computeFieldDiff(match, c);
+        if (diff.changes.isNotEmpty) {
+          toUpdate.add(
+            UpdateUploadItem(
+              existing: match,
+              mergedContact: diff.merged,
+              changes: diff.changes,
+            ),
+          );
+        } else {
+          duplicates.add(
+            DuplicateUploadItem(
+              contact: c,
+              reason: '$matchReason · Không có thay đổi',
+            ),
+          );
+        }
       } else {
         newContacts.add(c);
         for (final p in c.phones) {
           final norm = _phoneDedupeKey(p);
-          if (norm.isNotEmpty) existingPhones.add(norm);
+          if (norm.isNotEmpty) byPhone[norm] = c;
         }
         for (final e in c.emails) {
           final norm = e.trim().toLowerCase();
-          if (norm.isNotEmpty) existingEmails.add(norm);
+          if (norm.isNotEmpty) byEmail[norm] = c;
         }
       }
     }
 
-    return UploadDedupeResult(newContacts: newContacts, duplicates: duplicates);
+    return UploadDedupeResult(
+      newContacts: newContacts,
+      toUpdate: toUpdate,
+      duplicates: duplicates,
+    );
+  }
+
+  static ({AppContact merged, List<String> changes}) _computeFieldDiff(
+    AppContact existing,
+    AppContact uploaded,
+  ) {
+    final changes = <String>[];
+
+    // Phones: add any new normalized phones
+    final existingPhoneKeys = existing.phones.map(_phoneDedupeKey).toSet();
+    final mergedPhones = [...existing.phones];
+    for (final p in uploaded.phones) {
+      final k = _phoneDedupeKey(p);
+      if (k.isNotEmpty && !existingPhoneKeys.contains(k)) {
+        mergedPhones.add(p);
+        existingPhoneKeys.add(k);
+        changes.add('Thêm SĐT: $p');
+      }
+    }
+
+    // Emails: add any new emails
+    final existingEmailKeys =
+        existing.emails.map((e) => e.trim().toLowerCase()).toSet();
+    final mergedEmails = [...existing.emails];
+    for (final e in uploaded.emails) {
+      final k = e.trim().toLowerCase();
+      if (k.isNotEmpty && !existingEmailKeys.contains(k)) {
+        mergedEmails.add(e.trim());
+        existingEmailKeys.add(k);
+        changes.add('Thêm Email: ${e.trim()}');
+      }
+    }
+
+    String pickField(
+      String label,
+      String? oldVal,
+      String? newVal, {
+      bool ignoreDefaultImportNote = false,
+    }) {
+      final n = newVal?.trim() ?? '';
+      final o = oldVal?.trim() ?? '';
+      if (n.isEmpty) return o;
+      if (ignoreDefaultImportNote &&
+          (n == 'Nhập từ file danh bạ CSV / Excel.' ||
+              n == 'Nhập từ file danh bạ vCard (.vcf).')) {
+        return o;
+      }
+      if (n != o) {
+        changes.add(o.isEmpty ? '$label: $n' : '$label: $o → $n');
+        return n;
+      }
+      return o;
+    }
+
+    final newName = (uploaded.displayName.trim().isNotEmpty &&
+            uploaded.displayName.trim() != 'Liên hệ' &&
+            uploaded.displayName.trim() != existing.displayName.trim())
+        ? () {
+            changes.add(
+              'Họ tên: ${existing.displayName} → ${uploaded.displayName.trim()}',
+            );
+            return uploaded.displayName.trim();
+          }()
+        : existing.displayName;
+
+    final newDept = pickField(
+      'Công ty / Phòng ban',
+      existing.department,
+      uploaded.department,
+    );
+    final newTitle = pickField(
+      'Chức vụ',
+      existing.jobTitle,
+      uploaded.jobTitle,
+    );
+    final newAddr = pickField(
+      'Địa chỉ',
+      existing.officeLocation,
+      uploaded.officeLocation,
+    );
+    final newNotes = pickField(
+      'Ghi chú',
+      existing.notes,
+      uploaded.notes,
+      ignoreDefaultImportNote: true,
+    );
+
+    final merged = existing.copyWith(
+      displayName: newName,
+      phones: AppContact.sortPhones(mergedPhones),
+      emails: AppContact.uniqueEmails(mergedEmails),
+      department: newDept.isNotEmpty ? newDept : null,
+      jobTitle: newTitle.isNotEmpty ? newTitle : null,
+      officeLocation: newAddr.isNotEmpty ? newAddr : null,
+      notes: newNotes.isNotEmpty ? newNotes : null,
+    );
+
+    return (merged: merged, changes: changes);
   }
 
   static String _phoneDedupeKey(String raw) {

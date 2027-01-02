@@ -1021,42 +1021,49 @@ class ContactController extends ChangeNotifier {
     return FileImportDataSource.deduplicateForUpload(parsed, _allContacts);
   }
 
-  Future<int> syncUploadedContactsToGoogle(
-    List<AppContact> newContacts, {
+  Future<({int created, int updated})> syncUploadedContactsToGoogle({
+    required List<AppContact> newContacts,
+    List<UpdateUploadItem> toUpdate = const [],
     void Function(int done, int total)? onProgress,
   }) async {
-    if (newContacts.isEmpty) return 0;
+    final total = newContacts.length + toUpdate.length;
+    if (total == 0) return (created: 0, updated: 0);
     final token = session.googleAccessToken;
     if (!session.isGoogleSignedIn ||
         session.googleDemoMode ||
         token == null ||
         token.isEmpty) {
       throw StateError(
-        'Vui lòng đăng nhập tài khoản Google thật trước khi đẩy danh bạ lên Google.',
+        'Vui lòng đăng nhập tài khoản Google thật trước khi đẩy/cập nhật danh bạ lên Google.',
       );
     }
 
-    var synced = 0;
-    final createdLocal = <AppContact>[];
-    for (var i = 0; i < newContacts.length; i++) {
-      final c = newContacts[i];
-      String? company;
-      String? dept;
-      if (c.department != null && c.department!.contains(' · ')) {
-        final parts = c.department!.split(' · ');
-        company = parts.first.trim();
-        dept = parts.sublist(1).join(' · ').trim();
-      } else {
-        dept = c.department;
+    ({String? company, String? dept}) splitOrg(String? raw) {
+      if (raw != null && raw.contains(' · ')) {
+        final parts = raw.split(' · ');
+        return (
+          company: parts.first.trim(),
+          dept: parts.sublist(1).join(' · ').trim(),
+        );
       }
+      return (company: null, dept: raw);
+    }
 
+    var done = 0;
+    var created = 0;
+    var updated = 0;
+    final createdLocal = <AppContact>[];
+    final updatedById = <String, AppContact>{};
+
+    for (final c in newContacts) {
+      final org = splitOrg(c.department);
       final resourceName = await _auth.createGoogleContactFull(
         accessToken: token,
         displayName: c.displayName,
         phones: c.phones,
         emails: c.emails,
-        company: company,
-        department: dept,
+        company: org.company,
+        department: org.dept,
         jobTitle: c.jobTitle,
         address: c.officeLocation,
         notes: c.notes,
@@ -1069,19 +1076,69 @@ class ContactController extends ChangeNotifier {
           sources: const [ContactSource.googlePersonal],
         ),
       );
-      synced++;
-      onProgress?.call(synced, newContacts.length);
+      created++;
+      done++;
+      onProgress?.call(done, total);
     }
 
-    if (createdLocal.isNotEmpty) {
-      _allContacts = [...createdLocal, ..._allContacts];
+    for (final item in toUpdate) {
+      final m = item.mergedContact;
+      final org = splitOrg(m.department);
+      if (item.existing.id.startsWith('google_personal_people/')) {
+        final resourceName = item.existing.id.replaceFirst(
+          'google_personal_',
+          '',
+        );
+        await _auth.updateGoogleContactFull(
+          accessToken: token,
+          resourceName: resourceName,
+          displayName: m.displayName,
+          phones: m.phones,
+          emails: m.emails,
+          company: org.company,
+          department: org.dept,
+          jobTitle: m.jobTitle,
+          address: m.officeLocation,
+          notes: m.notes,
+        );
+        updatedById[item.existing.id] = m;
+      } else {
+        // Contact existed locally/device/M365 but not in Google Personal -> create on Google
+        final resourceName = await _auth.createGoogleContactFull(
+          accessToken: token,
+          displayName: m.displayName,
+          phones: m.phones,
+          emails: m.emails,
+          company: org.company,
+          department: org.dept,
+          jobTitle: m.jobTitle,
+          address: m.officeLocation,
+          notes: m.notes,
+        );
+        updatedById[item.existing.id] = m.copyWith(
+          id: resourceName.isNotEmpty
+              ? 'google_personal_$resourceName'
+              : m.id,
+          sources: {...m.sources, ContactSource.googlePersonal}.toList(),
+        );
+      }
+      updated++;
+      done++;
+      onProgress?.call(done, total);
+    }
+
+    if (createdLocal.isNotEmpty || updatedById.isNotEmpty) {
+      _allContacts = [
+        ...createdLocal,
+        for (final c in _allContacts) updatedById[c.id] ?? c,
+      ];
       _invalidateFilteredViews();
       notifyListeners();
       try {
         await AppDatabase.instance.replaceAllContacts(_allContacts);
       } catch (_) {}
     }
-    return synced;
+    return (created: created, updated: updated);
   }
 
   Future<void> saveOAuthConfig(OAuthConfig config) async {

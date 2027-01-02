@@ -213,7 +213,7 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     ctrl.dispose();
   });
 
-  test('v5.4.0: sample CSV parses 10 fields and deduplicateForUpload skips existing contacts', () {
+  test('v5.5.0: sample CSV parses 10 fields and deduplicateForUpload detects changed employee info', () {
     final csv = FileImportDataSource.buildSampleCsvContent();
     final parsed = FileImportDataSource.parseCsv(csv);
     expect(parsed.length, 2);
@@ -225,20 +225,36 @@ Trần Thu Hà,0983221409,ha.tt@seabank.com.vn,Công nghệ thông tin,Trưởng
     expect(parsed.first.notes, 'Liên hệ giờ hành chính');
 
     final existing = [
+      // Matched by phone, but jobTitle & department changed -> should go into toUpdate!
       AppContact(
-        id: 'g1',
-        displayName: 'Quân cũ',
+        id: 'google_personal_people/c1',
+        displayName: 'Nguyễn Minh Quân',
         phones: ['+84912345678'],
-        emails: const [],
+        emails: ['quan.nm@seabank.com.vn'],
+        department: 'SeABank · Phòng cũ',
+        jobTitle: 'Chuyên viên',
         sources: const [ContactSource.googlePersonal],
         updatedAt: DateTime(2027),
       ),
     ];
 
     final deduped = FileImportDataSource.deduplicateForUpload(parsed, existing);
-    expect(deduped.duplicates.length, 1);
-    expect(deduped.duplicates.first.contact.displayName, 'Nguyễn Minh Quân');
+    expect(deduped.toUpdate.length, 1);
+    expect(deduped.toUpdate.first.mergedContact.jobTitle, 'Trưởng phòng');
+    expect(deduped.toUpdate.first.mergedContact.department, 'SeABank · Khối CNTT');
+    expect(deduped.toUpdate.first.mergedContact.phones.length, 2);
+    expect(deduped.toUpdate.first.changes, isNotEmpty);
     expect(deduped.newContacts.length, 1);
     expect(deduped.newContacts.first.displayName, 'Trần Thu Hà');
+    expect(deduped.duplicates, isEmpty);
+
+    // Re-running with already-merged data -> identical -> goes to duplicates (skip)
+    final dedupedAgain = FileImportDataSource.deduplicateForUpload(
+      [deduped.toUpdate.first.mergedContact],
+      [deduped.toUpdate.first.mergedContact],
+    );
+    expect(dedupedAgain.newContacts, isEmpty);
+    expect(dedupedAgain.toUpdate, isEmpty);
+    expect(dedupedAgain.duplicates.length, 1);
   });
 }

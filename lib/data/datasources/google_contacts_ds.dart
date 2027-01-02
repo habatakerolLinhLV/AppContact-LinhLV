@@ -32,7 +32,8 @@ class GoogleContactsDataSource {
         final response = await _dio.get(
           'https://people.googleapis.com/v1/people/me/connections',
           queryParameters: {
-            'personFields': 'names,emailAddresses,phoneNumbers,organizations,photos',
+            'personFields':
+                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,photos',
             'pageSize': 1000,
             'pageToken': ?pageToken,
           },
@@ -66,7 +67,8 @@ class GoogleContactsDataSource {
         final response = await _dio.get(
           'https://people.googleapis.com/v1/people:listDirectoryPeople',
           queryParameters: {
-            'readMask': 'names,emailAddresses,phoneNumbers,organizations,photos',
+            'readMask':
+                'names,emailAddresses,phoneNumbers,organizations,addresses,biographies,photos',
             'sources': 'DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE',
             'pageSize': 500,
             'pageToken': ?pageToken,
@@ -141,6 +143,8 @@ class GoogleContactsDataSource {
     final emails = (p['emailAddresses'] as List?) ?? [];
     final phones = (p['phoneNumbers'] as List?) ?? [];
     final orgs = (p['organizations'] as List?) ?? [];
+    final addresses = (p['addresses'] as List?) ?? [];
+    final bios = (p['biographies'] as List?) ?? [];
     final photos = (p['photos'] as List?) ?? [];
 
     List<String> values(List list) =>
@@ -152,19 +156,38 @@ class GoogleContactsDataSource {
         ? (names.first['displayName'] as String? ?? 'Không tên')
         : (emailList.firstOrNull ?? phoneList.firstOrNull ?? 'Không tên');
 
+    final orgCompany =
+        orgs.isNotEmpty ? (orgs.first['name'] as String?)?.trim() : null;
+    final orgDept =
+        orgs.isNotEmpty ? (orgs.first['department'] as String?)?.trim() : null;
+    final combinedDept = [
+      if (orgCompany != null && orgCompany.isNotEmpty) orgCompany,
+      if (orgDept != null && orgDept.isNotEmpty && orgDept != orgCompany)
+        orgDept,
+    ].join(' · ');
+
+    final addressVal = addresses.isNotEmpty
+        ? (addresses.first['formattedValue'] as String?)?.trim()
+        : (orgs.isNotEmpty ? (orgs.first['location'] as String?)?.trim() : null);
+    final bioVal =
+        bios.isNotEmpty ? (bios.first['value'] as String?)?.trim() : null;
+
     return AppContact(
       id: '${source}_$resourceName',
       displayName: displayName,
       emails: emailList,
       phones: phoneList,
-      department: orgs.isNotEmpty ? orgs.first['department'] as String? : null,
+      department: combinedDept.isNotEmpty ? combinedDept : null,
       jobTitle: orgs.isNotEmpty ? orgs.first['title'] as String? : null,
-      officeLocation: orgs.isNotEmpty ? orgs.first['location'] as String? : null,
+      officeLocation:
+          (addressVal != null && addressVal.isNotEmpty) ? addressVal : null,
       photoUrl: photoUrl,
       sources: [source],
-      notes: source == ContactSource.googleWorkspace
-          ? 'Tự động đồng bộ từ Google Workspace Directory.'
-          : 'Đồng bộ từ danh bạ Google / Gmail.',
+      notes: (bioVal != null && bioVal.isNotEmpty)
+          ? bioVal
+          : (source == ContactSource.googleWorkspace
+                ? 'Tự động đồng bộ từ Google Workspace Directory.'
+                : 'Đồng bộ từ danh bạ Google / Gmail.'),
       updatedAt: DateTime.now(),
     );
   }

@@ -17,6 +17,7 @@ import '../widgets/contact_entry.dart';
 import '../widgets/contact_detail_view.dart';
 import '../widgets/ott_icons.dart';
 import '../widgets/update_dialog.dart';
+import '../widgets/upload_sync_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -332,6 +333,38 @@ class _HomeScreenState extends State<HomeScreen> {
                       Material(
                         color: Colors.transparent,
                         child: ListTile(
+                          leading: Icon(
+                            CupertinoIcons.cloud_upload,
+                            color: p.blue,
+                          ),
+                          title: Text(
+                            'Upload & Đồng bộ',
+                            style: TextStyle(
+                              color: p.blue,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onTap: () => showUploadSyncSheet(context, ctrl),
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          leading: const Icon(CupertinoIcons.doc_text),
+                          title: const Text('Tải file mẫu (.csv)'),
+                          onTap: () async {
+                            final msg = await ctrl.exportSampleUploadCsv();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg)),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
                           leading: const Icon(Icons.person_add_outlined),
                           title: const Text('Thêm liên hệ'),
                           onTap: () => addPerson(context, ctrl),
@@ -343,6 +376,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           leading: const Icon(Icons.dialpad),
                           title: const Text('Bàn phím'),
                           onTap: _dial,
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          leading: const Icon(CupertinoIcons.gear_solid),
+                          title: const Text('Cài đặt & Cập nhật'),
+                          onTap: () => showAccountSignInSheet(context, ctrl),
                         ),
                       ),
                       Padding(
