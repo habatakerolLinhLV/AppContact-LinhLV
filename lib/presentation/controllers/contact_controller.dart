@@ -86,6 +86,7 @@ class ContactController extends ChangeNotifier {
   static const _kRecentQueries = 'app_recent_search_queries';
   static const _kRecentContactIds = 'app_recent_contact_ids';
   static const _kLastSaveAccount = 'app_last_save_account_key';
+  static const _kPortalUrl = 'app_corporate_portal_url';
 
   // Exact heights for O(1) A-Z jump, growing with the system text size.
   // Text in these widgets uses `height: textLineHeight`.
@@ -116,6 +117,7 @@ class ContactController extends ChangeNotifier {
   List<String> recentSearchQueries = [];
   List<String> recentContactIds = [];
   String? lastSaveAccountKey;
+  String portalUrl = 'https://outlook.office.com/people';
   DomainSession session = const DomainSession();
   OAuthConfig oauthConfig = const OAuthConfig();
 
@@ -198,6 +200,7 @@ class ContactController extends ChangeNotifier {
     recentSearchQueries = prefs.getStringList(_kRecentQueries) ?? [];
     recentContactIds = prefs.getStringList(_kRecentContactIds) ?? [];
     lastSaveAccountKey = prefs.getString(_kLastSaveAccount);
+    portalUrl = prefs.getString(_kPortalUrl) ?? 'https://outlook.office.com/people';
 
     session = await _auth.loadSession();
     oauthConfig = await _auth.loadConfig();
@@ -366,6 +369,24 @@ class ContactController extends ChangeNotifier {
     if (digitsQ.length >= 3 && c.phoneDigits.contains(digitsQ)) return 65;
     if (c.acronym.contains(normQ)) return 55;
     return 40;
+  }
+
+  Future<void> setPortalUrl(String raw) async {
+    final trimmed = raw.trim();
+    portalUrl = trimmed.isEmpty
+        ? 'https://outlook.office.com/people'
+        : trimmed;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kPortalUrl, portalUrl);
+  }
+
+  Future<bool> openCorporatePortal() async {
+    final uri = Uri.tryParse(portalUrl);
+    if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
+      return false;
+    }
+    return launchUrl(uri, mode: LaunchMode.inAppBrowserView);
   }
 
   Future<void> setLastSaveAccountKey(String key) async {

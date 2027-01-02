@@ -559,12 +559,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       largeTitle: Text(
-                        _mobileTabIndex == 1 ? 'Cơ quan' : 'Danh bạ',
+                        _mobileTabIndex == 1 ? 'Cơ quan Online' : 'Danh bạ',
                         style: TextStyle(color: p.text),
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(34, 36),
+                            onPressed: () => addPerson(context, ctrl),
+                            child: Icon(
+                              CupertinoIcons.add,
+                              color: p.blue,
+                              semanticLabel: 'Thêm liên hệ',
+                            ),
+                          ),
                           CupertinoButton(
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                             minimumSize: const Size(0, 30),
@@ -608,6 +618,45 @@ class _HomeScreenState extends State<HomeScreen> {
                     CupertinoSliverRefreshControl(
                       onRefresh: () => ctrl.syncNow(),
                     ),
+
+                    if (_mobileTabIndex == 1)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                          child: CupertinoButton(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            color: p.blue,
+                            borderRadius: BorderRadius.circular(13),
+                            onPressed: () => ctrl.openCorporatePortal(),
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  CupertinoIcons.globe,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                                SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Mở Cổng Cơ quan Online (Outlook / Portal)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
 
                     // Source filters
                     SliverToBoxAdapter(
@@ -1025,7 +1074,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (index == 2) {
                   _dial();
                 } else if (index == 3) {
-                  addPerson(context, ctrl);
+                  OttLauncher.sendSms('');
                 } else {
                   setState(() => _mobileTabIndex = index);
                 }
@@ -1036,16 +1085,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   label: 'Tất cả',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.building_2_fill),
-                  label: 'Cơ quan',
+                  icon: Icon(CupertinoIcons.globe),
+                  label: 'Cơ quan Online',
                 ),
                 BottomNavigationBarItem(
                   icon: Icon(CupertinoIcons.circle_grid_3x3_fill),
                   label: 'Bàn phím',
                 ),
                 BottomNavigationBarItem(
-                  icon: Icon(CupertinoIcons.person_badge_plus_fill),
-                  label: 'Thêm mới',
+                  icon: Icon(CupertinoIcons.chat_bubble_fill),
+                  label: 'Nhắn SMS',
                 ),
               ],
             ),
@@ -1317,6 +1366,17 @@ class _MobileFlatContactRow extends StatelessWidget {
           controller.recordRecentContact(contact.id);
           OttLauncher.openWhatsApp(phone);
         }
+      case 'sms':
+        if (phone.isNotEmpty) {
+          controller.recordRecentContact(contact.id);
+          OttLauncher.sendSms(phone);
+        }
+      case 'email':
+        final mail = contact.email ?? '';
+        if (mail.isNotEmpty) {
+          controller.recordRecentContact(contact.id);
+          OttLauncher.sendEmail(mail);
+        }
       case 'favorite':
         controller.toggleFavorite(contact.id);
     }
@@ -1333,18 +1393,31 @@ class _MobileFlatContactRow extends StatelessWidget {
     final rightLabel = switch (controller.swipeRightAction) {
       'zalo' => 'Nhắn Zalo',
       'whatsapp' => 'WhatsApp',
+      'sms' => 'Nhắn SMS',
+      'email' => 'Gửi Email',
       _ => 'Gọi điện',
     };
     final rightColor = switch (controller.swipeRightAction) {
       'zalo' => const Color(0xFF0068FF),
       'whatsapp' => const Color(0xFF25D366),
+      'sms' => const Color(0xFF30B0C7),
+      'email' => const Color(0xFF5856D6),
       _ => const Color(0xFF34C759),
     };
-    final leftLabel =
-        controller.swipeLeftAction == 'zalo' ? 'Nhắn Zalo' : 'Ghim VIP ★';
-    final leftColor = controller.swipeLeftAction == 'zalo'
-        ? const Color(0xFF0068FF)
-        : const Color(0xFFFF9500);
+    final leftLabel = switch (controller.swipeLeftAction) {
+      'zalo' => 'Nhắn Zalo',
+      'whatsapp' => 'WhatsApp',
+      'sms' => 'Nhắn SMS',
+      'email' => 'Gửi Email',
+      _ => 'Ghim VIP ★',
+    };
+    final leftColor = switch (controller.swipeLeftAction) {
+      'zalo' => const Color(0xFF0068FF),
+      'whatsapp' => const Color(0xFF25D366),
+      'sms' => const Color(0xFF30B0C7),
+      'email' => const Color(0xFF5856D6),
+      _ => const Color(0xFFFF9500),
+    };
 
     return _FastSwipeRow(
       radius: radius,

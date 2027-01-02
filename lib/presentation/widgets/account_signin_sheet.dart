@@ -36,6 +36,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   bool _importingFile = false;
 
   late final TextEditingController _workEmailCtrl;
+  late final TextEditingController _portalUrlCtrl;
   late final TextEditingController _googleClientCtrl;
   late final TextEditingController _googleSecretCtrl;
   late final TextEditingController _msClientCtrl;
@@ -51,6 +52,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
     super.initState();
     final cfg = widget.controller.oauthConfig;
     _workEmailCtrl = TextEditingController(text: cfg.workEmailHint);
+    _portalUrlCtrl = TextEditingController(text: widget.controller.portalUrl);
     _googleClientCtrl = TextEditingController(text: cfg.googleClientId);
     _googleSecretCtrl = TextEditingController(text: cfg.googleClientSecret);
     _msClientCtrl = TextEditingController(text: cfg.microsoftClientId);
@@ -69,6 +71,7 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
   @override
   void dispose() {
     _workEmailCtrl.dispose();
+    _portalUrlCtrl.dispose();
     _googleClientCtrl.dispose();
     _googleSecretCtrl.dispose();
     _msClientCtrl.dispose();
@@ -371,6 +374,8 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                             'call': 'Gọi',
                             'zalo': 'Zalo',
                             'whatsapp': 'WA',
+                            'sms': 'SMS',
+                            'email': 'Mail',
                           },
                           onChanged: widget.controller.setSwipeRightAction,
                         ),
@@ -380,9 +385,34 @@ class _AccountSignInSheetState extends State<_AccountSignInSheet> {
                           value: widget.controller.swipeLeftAction,
                           options: const {
                             'favorite': 'VIP ★',
+                            'sms': 'SMS',
                             'zalo': 'Zalo',
+                            'whatsapp': 'WA',
+                            'email': 'Mail',
                           },
                           onChanged: widget.controller.setSwipeLeftAction,
+                        ),
+                        Divider(height: 0.5, color: p.border),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Cổng Cơ quan Online (Outlook / Portal)',
+                                style: TextStyle(color: p.muted, fontSize: 12),
+                              ),
+                              const SizedBox(height: 6),
+                              CupertinoTextField(
+                                controller: _portalUrlCtrl,
+                                placeholder: 'https://outlook.office.com/people',
+                                keyboardType: TextInputType.url,
+                                style: TextStyle(color: p.blue, fontSize: 13),
+                                padding: const EdgeInsets.all(9),
+                                onChanged: widget.controller.setPortalUrl,
+                              ),
+                            ],
+                          ),
                         ),
                         Divider(height: 0.5, color: p.border),
                         Padding(
@@ -961,6 +991,37 @@ class _SettingSegmentRow<T extends Object> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ApplePalette.of(context);
+    final control = CupertinoSlidingSegmentedControl<T>(
+      groupValue: options.containsKey(value) ? value : options.keys.first,
+      children: {
+        for (final entry in options.entries)
+          entry.key: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              entry.value,
+              style: const TextStyle(fontSize: 11.5),
+            ),
+          ),
+      },
+      onValueChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    );
+
+    if (options.length > 3) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: TextStyle(color: p.text, fontSize: 13)),
+            const SizedBox(height: 6),
+            control,
+          ],
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       child: Row(
@@ -971,22 +1032,7 @@ class _SettingSegmentRow<T extends Object> extends StatelessWidget {
               style: TextStyle(color: p.text, fontSize: 13),
             ),
           ),
-          CupertinoSlidingSegmentedControl<T>(
-            groupValue: options.containsKey(value) ? value : options.keys.first,
-            children: {
-              for (final entry in options.entries)
-                entry.key: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    entry.value,
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ),
-            },
-            onValueChanged: (v) {
-              if (v != null) onChanged(v);
-            },
-          ),
+          control,
         ],
       ),
     );

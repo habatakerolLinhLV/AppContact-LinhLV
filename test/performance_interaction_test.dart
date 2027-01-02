@@ -250,7 +250,7 @@ void main() {
       expect(find.text('Gọi'), findsOneWidget);
       expect(find.text('Zalo'), findsWidgets);
       expect(find.text('WhatsApp'), findsWidgets);
-      expect(find.text('Mail'), findsOneWidget);
+      expect(find.text('Nhắn SMS'), findsOneWidget);
       expect(find.text('Ghim'), findsOneWidget);
 
       // 6. Test 1-tap Ghim VIP toggle
